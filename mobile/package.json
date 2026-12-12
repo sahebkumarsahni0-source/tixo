@@ -1,0 +1,25 @@
+{
+  "name": "TixoMobile",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android",
+    "start": "react-native start",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^1.23.1",
+    "@react-native-firebase/app": "^19.0.1",
+    "@react-native-firebase/messaging": "^19.0.1",
+    "@react-navigation/bottom-tabs": "^6.5.20",
+    "@react-navigation/native": "^6.1.17",
+    "@react-navigation/native-stack": "^6.9.26",
+    "axios": "^1.6.8",
+    "react": "18.2.0",
+    "react-native": "0.73.6",
+    "react-native-document-picker": "^9.1.1",
+    "react-native-safe-area-context": "^4.9.0",
+    "react-native-screens": "3.29.0",
+    "react-native-video": "^6.0.0"
+  }
+}

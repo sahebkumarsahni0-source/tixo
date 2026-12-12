@@ -1,0 +1,116 @@
+import uuid
+from django.conf import settings
+from django.db import models
+
+
+class MusicTrack(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=120)
+    artist = models.CharField(max_length=120)
+    audio_file = models.FileField(upload_to="music/", null=True, blank=True)
+    duration_seconds = models.PositiveIntegerField(default=30)
+    usage_count = models.PositiveIntegerField(default=0)
+    is_copyright_cleared = models.BooleanField(default=True)
+
+    def __str__(self):
+        return f"{self.title} - {self.artist}"
+
+
+class Hashtag(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=64, unique=True, db_index=True)
+    usage_count = models.PositiveIntegerField(default=0)
+
+    def __str__(self):
+        return f"#{self.name}"
+
+
+class Video(models.Model):
+    VISIBILITY_CHOICES = [
+        ("public", "Public"),
+        ("followers", "Followers Only"),
+        ("private", "Private"),
+    ]
+    MODERATION_STATUS_CHOICES = [
+        ("pending", "Pending AI Moderation"),
+        ("approved", "Approved"),
+        ("human_review", "Flagged for Human Review"),
+        ("rejected", "Rejected"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    creator = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="videos", on_delete=models.CASCADE)
+    music = models.ForeignKey(MusicTrack, null=True, blank=True, on_delete=models.SET_NULL)
+    raw_file = models.FileField(upload_to="videos/raw/")
+    processed_file = models.FileField(upload_to="videos/processed/", null=True, blank=True)
+    hls_playlist_url = models.CharField(max_length=500, blank=True)
+    thumbnail = models.ImageField(upload_to="videos/thumbs/", null=True, blank=True)
+
+    caption = models.TextField(max_length=500, blank=True)
+    hashtags = models.ManyToManyField(Hashtag, related_name="videos", blank=True)
+    duration_seconds = models.FloatField(default=0.0)
+    visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default="public")
+
+    moderation_status = models.CharField(
+        max_length=20, choices=MODERATION_STATUS_CHOICES, default="pending", db_index=True
+    )
+    risk_score = models.FloatField(default=0.0)
+    allow_comments = models.BooleanField(default=True)
+
+    views_count = models.PositiveBigIntegerField(default=0)
+    likes_count = models.PositiveIntegerField(default=0)
+    comments_count = models.PositiveIntegerField(default=0)
+    shares_count = models.PositiveIntegerField(default=0)
+    saves_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class VideoLike(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    video = models.ForeignKey(Video, related_name="likes", on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "video")
+
+
+class VideoSave(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    video = models.ForeignKey(Video, related_name="saves", on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "video")
+
+
+class VideoComment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    video = models.ForeignKey(Video, related_name="comments", on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    parent = models.ForeignKey("self", null=True, blank=True, related_name="replies", on_delete=models.CASCADE)
+    text = models.TextField(max_length=500)
+    is_flagged = models.BooleanField(default=False)
+    is_hidden = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class Report(models.Model):
+    TARGET_CHOICES = [("video", "Video"), ("comment", "Comment"), ("user", "User"), ("livestream", "LiveStream")]
+    STATUS_CHOICES = [("open", "Open"), ("reviewed", "Reviewed"), ("resolved", "Resolved"), ("dismissed", "Dismissed")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="submitted_reports", on_delete=models.CASCADE)
+    target_type = models.CharField(max_length=20, choices=TARGET_CHOICES)
+    target_id = models.UUIDField()
+    reason = models.CharField(max_length=120)
+    details = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="open", db_index=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, related_name="resolved_reports", on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)

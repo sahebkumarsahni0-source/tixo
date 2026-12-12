@@ -1,0 +1,101 @@
+from rest_framework import serializers
+from apps.accounts.serializers import UserPublicSerializer
+from .models import Hashtag, MusicTrack, Report, Video, VideoComment, VideoLike, VideoSave
+
+
+class MusicTrackSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MusicTrack
+        fields = ["id", "title", "artist", "audio_file", "duration_seconds", "usage_count"]
+
+
+class HashtagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Hashtag
+        fields = ["id", "name", "usage_count"]
+
+
+class VideoSerializer(serializers.ModelSerializer):
+    creator = UserPublicSerializer(read_only=True)
+    music = MusicTrackSerializer(read_only=True)
+    hashtags = HashtagSerializer(many=True, read_only=True)
+    is_liked = serializers.SerializerMethodField()
+    is_saved = serializers.SerializerMethodField()
+    playback_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Video
+        fields = [
+            "id",
+            "creator",
+            "music",
+            "playback_url",
+            "hls_playlist_url",
+            "thumbnail",
+            "caption",
+            "hashtags",
+            "duration_seconds",
+            "visibility",
+            "moderation_status",
+            "risk_score",
+            "allow_comments",
+            "views_count",
+            "likes_count",
+            "comments_count",
+            "shares_count",
+            "saves_count",
+            "is_liked",
+            "is_saved",
+            "created_at",
+        ]
+
+    def get_playback_url(self, obj):
+        if obj.processed_file:
+            return obj.processed_file.url
+        return obj.raw_file.url if obj.raw_file else ""
+
+    def get_is_liked(self, obj):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return False
+        return VideoLike.objects.filter(user=req.user, video=obj).exists()
+
+    def get_is_saved(self, obj):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return False
+        return VideoSave.objects.filter(user=req.user, video=obj).exists()
+
+
+class VideoUploadSerializer(serializers.Serializer):
+    video_file = serializers.FileField()
+    caption = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    hashtags = serializers.ListField(child=serializers.CharField(max_length=64), required=False, default=list)
+    music_id = serializers.UUIDField(required=False, allow_null=True)
+    visibility = serializers.ChoiceField(choices=["public", "followers", "private"], default="public")
+    allow_comments = serializers.BooleanField(default=True)
+
+    def validate_video_file(self, f):
+        max_bytes = 100 * 1024 * 1024
+        if f.size > max_bytes:
+            raise serializers.ValidationError("Video file exceeds 100 MB limit.")
+        allowed_ext = (".mp4", ".mov", ".mkv", ".webm")
+        if not f.name.lower().endswith(allowed_ext):
+            raise serializers.ValidationError("Unsupported video format. Use MP4, MOV, MKV, or WebM.")
+        return f
+
+
+class VideoCommentSerializer(serializers.ModelSerializer):
+    user = UserPublicSerializer(read_only=True)
+
+    class Meta:
+        model = VideoComment
+        fields = ["id", "video", "user", "parent", "text", "is_flagged", "created_at"]
+        read_only_fields = ["id", "video", "user", "is_flagged", "created_at"]
+
+
+class ReportSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Report
+        fields = ["id", "target_type", "target_id", "reason", "details", "status", "created_at"]
+        read_only_fields = ["id", "status", "created_at"]
