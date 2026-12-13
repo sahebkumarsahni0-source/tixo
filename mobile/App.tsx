@@ -20,7 +20,7 @@ import { WalletScreen } from "./src/screens/WalletScreen";
 import { AppTheme, DarkTheme, LightTheme } from "./src/theme/theme";
 
 const ThemeContext = createContext<{ theme: AppTheme; toggleTheme: () => void }>({
-  theme: DarkTheme,
+  theme: LightTheme,
   toggleTheme: () => {},
 });
 export const useAppTheme = () => useContext(ThemeContext);
@@ -113,15 +113,23 @@ function MainTabs() {
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<AppTheme>(DarkTheme);
+  const [theme, setTheme] = useState<AppTheme>(LightTheme);
   const [isAuthed, setIsAuthed] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
 
   useEffect(() => {
     AsyncStorage.getItem("access_token").then((t) => setIsAuthed(!!t));
+    AsyncStorage.getItem("tixo_theme").then((saved) => {
+      if (saved === "dark") setTheme(DarkTheme);
+    });
   }, []);
 
-  const toggleTheme = () => setTheme((prev) => (prev.mode === "dark" ? LightTheme : DarkTheme));
+  const toggleTheme = () =>
+    setTheme((prev) => {
+      const next = prev.mode === "dark" ? LightTheme : DarkTheme;
+      AsyncStorage.setItem("tixo_theme", next.mode).catch(() => {});
+      return next;
+    });
   const logout = async () => {
     await AsyncStorage.multiRemove(["access_token", "refresh_token"]);
     setIsAuthed(false);

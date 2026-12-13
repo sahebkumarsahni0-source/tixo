@@ -1,6 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import React, { useEffect, useState } from "react";
-import { Dimensions, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Dimensions, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../../App";
 import { TixoIcon } from "../components/TixoIcon";
 import { VideoCard } from "../components/VideoCard";
@@ -16,6 +16,7 @@ export const HomeFeedScreen: React.FC = () => {
   const [liveStreams, setLiveStreams] = useState<any[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const loadFeed = async () => {
     setRefreshing(true);
@@ -29,6 +30,7 @@ export const HomeFeedScreen: React.FC = () => {
       }
     } catch {}
     setRefreshing(false);
+    setInitialLoading(false);
   };
 
   useEffect(() => {
@@ -73,17 +75,24 @@ export const HomeFeedScreen: React.FC = () => {
           showsVerticalScrollIndicator={false}
           snapToInterval={height - 64}
           decelerationRate="fast"
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadFeed} tintColor="#EC4899" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadFeed} tintColor="#EC4899" progressViewOffset={76} />}
           onMomentumScrollEnd={(e) => {
             const idx = Math.round(e.nativeEvent.contentOffset.y / (height - 64));
             setActiveIndex(idx);
           }}
           renderItem={({ item, index }) => <VideoCard item={item} isActive={index === activeIndex} onRefresh={loadFeed} />}
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <TixoIcon name="reels" size={44} color="#64748B" />
-              <Text style={styles.emptyText}>No reels yet. Tap + to upload the first reel!</Text>
-            </View>
+            initialLoading ? (
+              <View style={styles.empty}>
+                <ActivityIndicator size="large" color="#EC4899" />
+                <Text style={styles.emptyText}>Loading Tixo...</Text>
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <TixoIcon name="reels" size={44} color="#64748B" />
+                <Text style={styles.emptyText}>No reels yet. Tap + to upload the first reel!</Text>
+              </View>
+            )
           }
         />
       ) : (
@@ -105,7 +114,7 @@ export const HomeFeedScreen: React.FC = () => {
           <FlatList
             data={liveStreams}
             keyExtractor={(s) => s.id}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadFeed} tintColor="#EC4899" />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadFeed} tintColor="#EC4899" progressViewOffset={76} />}
             renderItem={({ item }) => (
               <TouchableOpacity onPress={() => nav.navigate("LiveStream", { stream: item })} style={styles.streamCard}>
                 <View style={styles.streamBadge}>

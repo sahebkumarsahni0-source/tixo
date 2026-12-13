@@ -129,6 +129,7 @@ export const api = {
   toggleLike: (videoId: string) => apiClient.post(`/videos/${videoId}/like/`),
   toggleSave: (videoId: string) => apiClient.post(`/videos/${videoId}/save/`),
   toggleRepost: (videoId: string) => apiClient.post(`/videos/${videoId}/repost/`),
+  deleteVideo: (videoId: string) => apiClient.delete(`/videos/${videoId}/`),
   shareVideo: (videoId: string) => apiClient.post(`/videos/${videoId}/share/`),
   getComments: (videoId: string) => apiClient.get(`/videos/${videoId}/comments/`),
   addComment: (videoId: string, text: string) => apiClient.post(`/videos/${videoId}/comments/`, { text }),

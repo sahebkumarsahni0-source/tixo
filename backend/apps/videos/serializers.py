@@ -85,7 +85,12 @@ class VideoSerializer(serializers.ModelSerializer):
     def get_thumbnail(self, obj):
         if obj.thumbnail_url:
             return obj.thumbnail_url
-        return obj.thumbnail.url if obj.thumbnail else ""
+        if obj.thumbnail:
+            return obj.thumbnail.url
+        if obj.video_url and "res.cloudinary.com" in obj.video_url:
+            import re
+            return re.sub(r"\.(mp4|mov|webm|mkv)(\?.*)?$", ".jpg", obj.video_url, flags=re.IGNORECASE)
+        return ""
 
     def get_is_liked(self, obj):
         req = self.context.get("request")

@@ -6,7 +6,9 @@ import {
   FlatList,
   Image,
   Modal,
+  RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -17,6 +19,7 @@ import {
 import { launchImageLibrary } from "react-native-image-picker";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
+import { VideoCard } from "../components/VideoCard";
 import { TixoIcon } from "../components/TixoIcon";
 import { api, API_BASE_URL, uploadFileToCloudinary } from "../services/api";
 
@@ -28,11 +31,14 @@ export const ProfileScreen: React.FC = () => {
   const [me, setMe] = useState<any>(null);
   const [tab, setTab] = useState<"reels" | "liked" | "saved">("reels");
   const [videos, setVideos] = useState<any[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selectedReel, setSelectedReel] = useState<any>(null);
 
   // Drawers & Modals
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [referOpen, setReferOpen] = useState(false);
   const [followModalType, setFollowModalType] = useState<"followers" | "following" | null>(null);
   const [followList, setFollowList] = useState<any[]>([]);
   const [followLoading, setFollowLoading] = useState(false);
@@ -67,6 +73,42 @@ export const ProfileScreen: React.FC = () => {
   useEffect(() => {
     loadProfile();
   }, [isAuthed, tab]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadProfile();
+    setRefreshing(false);
+  };
+
+  const getThumbnailUrl = (item: any) => {
+    const raw = item.thumbnail || item.thumbnail_url || "";
+    if (raw) return raw.startsWith("http") ? raw : `${hostBase}${raw}`;
+    const vid = item.playback_url || item.video_url || "";
+    if (vid && vid.includes("res.cloudinary.com")) {
+      return vid.replace(/\.(mp4|mov|webm|mkv)(\?.*)?$/i, ".jpg");
+    }
+    return "";
+  };
+
+  const handleDeleteReel = (videoId: string) => {
+    Alert.alert("Delete Reel?", "Kya aap is video ko permanently delete karna chahte hain?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await api.deleteVideo(videoId);
+            setSelectedReel(null);
+            setVideos((prev) => prev.filter((v) => v.id !== videoId));
+            Alert.alert("Deleted", "Video delete ho gaya hai.");
+          } catch (e: any) {
+            Alert.alert("Error", e?.response?.data?.detail || "Video delete nahi ho paya.");
+          }
+        },
+      },
+    ]);
+  };
 
   const openFollowModal = async (type: "followers" | "following") => {
     if (!me?.id) return;
@@ -262,22 +304,55 @@ export const ProfileScreen: React.FC = () => {
         data={videos}
         numColumns={3}
         keyExtractor={(v) => v.id}
-        contentContainerStyle={{ padding: 2 }}
-        renderItem={({ item }) => (
-          <View style={[styles.gridItem, { backgroundColor: theme.card }]}>
-            {item.thumbnail ? (
-              <Image source={{ uri: item.thumbnail }} style={StyleSheet.absoluteFillObject} />
-            ) : null}
-            <View style={styles.gridOverlay}>
-              <TixoIcon name="play" size={12} color="#fff" />
-              <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{item.views_count || 0}</Text>
-            </View>
-          </View>
-        )}
+        contentContainerStyle={{ padding: 2, paddingBottom: 24 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
+        renderItem={({ item }) => {
+          const thumb = getThumbnailUrl(item);
+          return (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setSelectedReel(item)}
+              style={[styles.gridItem, { backgroundColor: theme.card }]}
+            >
+              {thumb ? (
+                <Image source={{ uri: thumb }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+              ) : (
+                <View style={[StyleSheet.absoluteFillObject, { backgroundColor: "#18181B", alignItems: "center", justifyContent: "center" }]}>
+                  <TixoIcon name="reels" size={26} color="#64748B" />
+                </View>
+              )}
+              <View style={styles.gridOverlay}>
+                <TixoIcon name="play" size={12} color="#fff" />
+                <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{item.views_count || 0}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        }}
         ListEmptyComponent={
           <Text style={{ color: theme.subtext, textAlign: "center", marginTop: 40 }}>No reels in {tab} yet.</Text>
         }
       />
+
+      {/* FULL-SCREEN REEL PLAYER MODAL WITH DELETE */}
+      <Modal visible={!!selectedReel} animationType="slide" onRequestClose={() => setSelectedReel(null)}>
+        <View style={{ flex: 1, backgroundColor: "#000" }}>
+          {selectedReel ? <VideoCard item={selectedReel} isActive={true} onRefresh={loadProfile} /> : null}
+          <View style={styles.reelModalTopBar}>
+            <TouchableOpacity onPress={() => setSelectedReel(null)} style={styles.reelModalBtn}>
+              <TixoIcon name="back" size={22} color="#fff" />
+            </TouchableOpacity>
+            {(tab === "reels" || (selectedReel?.creator?.id && selectedReel.creator.id === me?.id)) ? (
+              <TouchableOpacity
+                onPress={() => handleDeleteReel(selectedReel.id)}
+                style={[styles.reelModalBtn, { backgroundColor: "rgba(239,68,68,0.85)", flexDirection: "row", paddingHorizontal: 12, gap: 6, width: "auto" }]}
+              >
+                <TixoIcon name="trash" size={17} color="#fff" />
+                <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>Delete</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
 
       {/* 3-LINE INSTAGRAM-STYLE MENU MODAL */}
       <Modal visible={menuOpen} transparent animationType="slide">
@@ -343,6 +418,17 @@ export const ProfileScreen: React.FC = () => {
 
             <TouchableOpacity
               onPress={() => {
+                setMenuOpen(false);
+                setReferOpen(true);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="users" size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Refer & Earn (Invite Friends)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
                 toggleTheme();
                 setMenuOpen(false);
               }}
@@ -366,6 +452,40 @@ export const ProfileScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* REFER & EARN MODAL */}
+      <Modal visible={referOpen} transparent animationType="slide" onRequestClose={() => setReferOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Refer & Earn on Tixo</Text>
+              <TouchableOpacity onPress={() => setReferOpen(false)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: theme.subtext, fontSize: 13, marginBottom: 14 }}>
+              Apne dosto ko Tixo par invite karein! WhatsApp, Instagram ya kisi bhi app par apna referral code share karein.
+            </Text>
+            <View style={{ backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 14, alignItems: "center", marginBottom: 16 }}>
+              <Text style={{ color: theme.subtext, fontSize: 11, fontWeight: "700" }}>YOUR REFERRAL CODE</Text>
+              <Text style={{ color: theme.primary, fontSize: 20, fontWeight: "900", marginTop: 4 }}>
+                TIXO-{(me?.username || "CREATOR").toUpperCase()}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() =>
+                Share.share({
+                  message: `Join me on Tixo — India's short video & live creator app! Use my referral code TIXO-${(me?.username || "CREATOR").toUpperCase()} when you sign up. Download now: https://tixo-wlux.onrender.com`,
+                })
+              }
+              style={[styles.saveBtn, { backgroundColor: theme.primary, flexDirection: "row", justifyContent: "center", gap: 8 }]}
+            >
+              <TixoIcon name="share" size={18} color="#fff" />
+              <Text style={{ color: "#fff", fontWeight: "800" }}>Share on WhatsApp & Apps</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </Modal>
 
       {/* EDIT PROFILE MODAL */}
@@ -526,7 +646,9 @@ const styles = StyleSheet.create({
   actionBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   tabsRow: { flexDirection: "row", borderBottomWidth: 1, marginTop: 10 },
   tabBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12 },
-  gridItem: { flex: 1 / 3, height: 150, margin: 2, borderRadius: 8, overflow: "hidden", justifyContent: "flex-end", padding: 6 },
+  gridItem: { flex: 1 / 3, height: 195, margin: 2, borderRadius: 8, overflow: "hidden", justifyContent: "flex-end", padding: 6 },
+  reelModalTopBar: { position: "absolute", top: 18, left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 30 },
+  reelModalBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" },
   gridOverlay: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.45)", alignSelf: "flex-start", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },

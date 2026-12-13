@@ -1,9 +1,12 @@
+import { useNavigation } from "@react-navigation/native";
 import React, { useState } from "react";
 import {
   Alert,
   Dimensions,
   Image,
+  Linking,
   Modal,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -33,7 +36,8 @@ const FILTER_TINTS: Record<string, string> = {
   bw: "rgba(15, 23, 42, 0.35)",
 };
 
-export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
+export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
+  const nav = useNavigation<any>();
   const { isAuthed, openPhoneLogin } = useAuth();
   const [liked, setLiked] = useState(!!item.is_liked);
   const [likesCount, setLikesCount] = useState(item.likes_count || 0);
@@ -48,8 +52,16 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [sharesCount, setSharesCount] = useState(item.shares_count || 0);
 
   const hostBase = API_BASE_URL.replace("/api/v1", "");
+  const musicAudioUri = item.music?.audio_stream_url || item.music?.audio_url || "";
+  const handleUseAudio = () => {
+    if (!item.music) return;
+    if (!isAuthed) return openPhoneLogin();
+    nav.navigate("Upload", { preselectedMusic: item.music });
+  };
   const videoUri = item.playback_url?.startsWith("http")
     ? item.playback_url
     : `${hostBase}${item.playback_url || ""}`;
@@ -122,6 +134,55 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
     }
   };
 
+  const getWatermarkedUrl = () => {
+    const uname = (item.creator?.username || "tixo").replace(/\//g, "");
+    if (videoUri && videoUri.includes("res.cloudinary.com") && videoUri.includes("/video/upload/")) {
+      const label = encodeURIComponent(`TIXO @${uname}`);
+      const transform = `fl_attachment:tixo_${uname}/l_text:Arial_30_bold:${label},co_white,b_rgb:00000090/fl_layer_apply,g_south_east,x_24,y_36`;
+      return videoUri.replace("/video/upload/", `/video/upload/${transform}/`);
+    }
+    return videoUri;
+  };
+
+  const handleShareAnywhere = async () => {
+    try {
+      const res = await api.shareVideo(item.id);
+      setSharesCount((c: number) => c + 1);
+      const url = res.data?.watermark_url || getWatermarkedUrl();
+      setShareOpen(false);
+      await Share.share({
+        message: `Watch @${item.creator?.username || "creator"} on Tixo!\n${url}`,
+        url,
+      });
+    } catch {
+      const url = getWatermarkedUrl();
+      setShareOpen(false);
+      await Share.share({
+        message: `Watch @${item.creator?.username || "creator"} on Tixo!\n${url}`,
+      });
+    }
+  };
+
+  const handleDownloadWatermarked = async () => {
+    try {
+      const res = await api.shareVideo(item.id);
+      setSharesCount((c: number) => c + 1);
+      const url = res.data?.watermark_url || getWatermarkedUrl();
+      setShareOpen(false);
+      setMoreOpen(false);
+      if (url) {
+        await Linking.openURL(url);
+      } else {
+        Alert.alert("Unavailable", "Video download link not available.");
+      }
+    } catch {
+      const url = getWatermarkedUrl();
+      setShareOpen(false);
+      setMoreOpen(false);
+      if (url) Linking.openURL(url);
+    }
+  };
+
   const handleReport = async () => {
     if (!isAuthed) return openPhoneLogin();
     try {
@@ -143,6 +204,17 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
           repeat
           paused={!isActive}
           muted={!!item.mute_original_audio}
+          mixWithOthers="mix"
+        />
+      ) : null}
+      {musicAudioUri ? (
+        <Video
+          source={{ uri: musicAudioUri }}
+          style={{ width: 0, height: 0 }}
+          repeat
+          paused={!isActive}
+          mixWithOthers="mix"
+          ignoreSilentSwitch="ignore"
         />
       ) : null}
       {filterOverlay !== "transparent" && (
@@ -185,12 +257,12 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
         )}
 
         {item.music && (
-          <View style={styles.musicPill}>
+          <TouchableOpacity onPress={handleUseAudio} activeOpacity={0.8} style={styles.musicPill}>
             <TixoIcon name="music" size={13} color="#fff" />
             <Text style={styles.musicText} numberOfLines={1}>
               {item.music.title} • {item.music.artist}
             </Text>
-          </View>
+          </TouchableOpacity>
         )}
       </View>
 
@@ -228,9 +300,9 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
           <Text style={styles.count}>{repostsCount}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => api.shareVideo(item.id)} style={styles.actionBtn}>
+        <TouchableOpacity onPress={() => setShareOpen(true)} style={styles.actionBtn}>
           <TixoIcon name="share" size={25} color="#FFFFFF" />
-          <Text style={styles.count}>{item.shares_count || 0}</Text>
+          <Text style={styles.count}>{sharesCount}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity onPress={() => (isAuthed ? setGiftOpen(true) : openPhoneLogin())} style={styles.actionBtn}>
@@ -242,10 +314,33 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
           <TixoIcon name="more" size={24} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <View style={styles.musicDisc}>
+        <TouchableOpacity onPress={handleUseAudio} activeOpacity={0.8} style={styles.musicDisc}>
           <TixoIcon name="music" size={16} color="#FFFFFF" />
-        </View>
+        </TouchableOpacity>
       </View>
+
+      {/* Share & Watermark Download Modal */}
+      <Modal visible={shareOpen} transparent animationType="slide" onRequestClose={() => setShareOpen(false)}>
+        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setShareOpen(false)}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Share & Download Reel</Text>
+            <Text style={{ color: "#94A3B8", fontSize: 12, marginBottom: 14 }}>
+              Video par Tixo logo aur @{item.creator?.username} watermark ke saath save ya share karein.
+            </Text>
+            <TouchableOpacity onPress={handleShareAnywhere} style={styles.moreRow}>
+              <TixoIcon name="share" size={20} color="#EC4899" />
+              <Text style={styles.moreText}>Share to WhatsApp, Instagram & Apps</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleDownloadWatermarked} style={styles.moreRow}>
+              <TixoIcon name="download" size={20} color="#10B981" />
+              <Text style={styles.moreText}>Download with Tixo @{item.creator?.username} Watermark</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setShareOpen(false)} style={{ marginTop: 10, alignSelf: "center" }}>
+              <Text style={{ color: "#94A3B8", fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
       {/* More Options Modal */}
       <Modal visible={moreOpen} transparent animationType="fade">
@@ -254,6 +349,10 @@ export const VideoCard: React.FC<Props> = ({ item, isActive }) => {
             <TouchableOpacity onPress={handleSave} style={styles.moreRow}>
               <TixoIcon name={saved ? "bookmark-filled" : "bookmark"} size={20} color="#fff" />
               <Text style={styles.moreText}>{saved ? "Remove from Saved" : "Save Reel"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleDownloadWatermarked} style={styles.moreRow}>
+              <TixoIcon name="download" size={20} color="#fff" />
+              <Text style={styles.moreText}>Download (with Tixo Watermark)</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={handleReport} style={styles.moreRow}>
               <TixoIcon name="shield" size={20} color="#EF4444" />

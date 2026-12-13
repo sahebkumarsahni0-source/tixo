@@ -290,9 +290,22 @@ class VideoShareView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request, pk):
+        from urllib.parse import quote
         video = get_object_or_404(Video, id=pk, moderation_status="approved")
         Video.objects.filter(id=video.id).update(shares_count=F("shares_count") + 1)
-        return Response({"shared": True})
+        raw_url = video.video_url or (video.raw_file.url if video.raw_file else "")
+        watermark_url = raw_url
+        uname = (video.creator.username or "tixo").replace("/", "")
+        if raw_url and "res.cloudinary.com" in raw_url and "/video/upload/" in raw_url:
+            label = quote(f"TIXO @{uname}")
+            transform = f"fl_attachment:tixo_{uname}/l_text:Arial_30_bold:{label},co_white,b_rgb:00000090/fl_layer_apply,g_south_east,x_24,y_36"
+            watermark_url = raw_url.replace("/video/upload/", f"/video/upload/{transform}/", 1)
+        return Response({
+            "shared": True,
+            "watermark_url": watermark_url,
+            "playback_url": raw_url,
+            "share_text": f"Watch @{uname} on Tixo! Download watermarked video: {watermark_url}",
+        })
 
 
 class VideoCommentListCreateView(generics.ListCreateAPIView):

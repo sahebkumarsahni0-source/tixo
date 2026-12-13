@@ -1,4 +1,4 @@
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useRoute } from "@react-navigation/native";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,6 +32,7 @@ export const UploadScreen: React.FC = () => {
   const { theme } = useAppTheme();
   const { isAuthed, openPhoneLogin } = useAuth();
   const nav = useNavigation<any>();
+  const route = useRoute<any>();
 
   const [step, setStep] = useState<"camera" | "edit" | "details">("camera");
   const [videoAsset, setVideoAsset] = useState<{ uri: string; name: string; type: string; duration?: number } | null>(null);
@@ -40,7 +41,8 @@ export const UploadScreen: React.FC = () => {
   const [caption, setCaption] = useState("");
   const [location, setLocation] = useState("");
   const [taggedPeople, setTaggedPeople] = useState("");
-  const [selectedMusic, setSelectedMusic] = useState<any>(null);
+  const [selectedMusic, setSelectedMusic] = useState<any>(route.params?.preselectedMusic || null);
+  const [isSongPlaying, setIsSongPlaying] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
 
@@ -63,6 +65,13 @@ export const UploadScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    if (route.params?.preselectedMusic) {
+      setSelectedMusic(route.params.preselectedMusic);
+      setIsSongPlaying(true);
+    }
+  }, [route.params?.preselectedMusic]);
+
+  useEffect(() => {
     if (musicModalOpen) {
       loadMusic(musicQuery, musicTab);
     }
@@ -70,6 +79,9 @@ export const UploadScreen: React.FC = () => {
 
   const openCamera = async () => {
     if (!isAuthed) return openPhoneLogin();
+    if (selectedMusic?.audio_stream_url || selectedMusic?.audio_url) {
+      setIsSongPlaying(true);
+    }
     try {
       const res = await launchCamera({ mediaType: "video", videoQuality: "high", durationLimit: 60 });
       const asset = res.assets?.[0];
@@ -212,6 +224,7 @@ export const UploadScreen: React.FC = () => {
       setLocation("");
       setTaggedPeople("");
       setSelectedMusic(null);
+      setIsSongPlaying(false);
       setStep("camera");
       nav.navigate("Home");
     } catch (e: any) {
@@ -240,10 +253,33 @@ export const UploadScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
 
+        {(selectedMusic?.audio_stream_url || selectedMusic?.audio_url) ? (
+          <Video
+            source={{ uri: selectedMusic.audio_stream_url || selectedMusic.audio_url }}
+            style={{ width: 0, height: 0 }}
+            repeat
+            paused={!isSongPlaying}
+            mixWithOthers="mix"
+            disableFocus
+            ignoreSilentSwitch="ignore"
+          />
+        ) : null}
+
         <View style={styles.cameraPreviewBox}>
           <TixoIcon name="camera" size={56} color="#64748B" />
           <Text style={styles.camHintTitle}>Tap Record to open Camera</Text>
           <Text style={styles.camHintSub}>Or pick a video from your Gallery below</Text>
+          {selectedMusic ? (
+            <TouchableOpacity
+              onPress={() => setIsSongPlaying((p) => !p)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 18, backgroundColor: "rgba(236,72,153,0.22)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 }}
+            >
+              <TixoIcon name="music" size={16} color="#EC4899" />
+              <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>
+                {isSongPlaying ? "Playing: " : "Tap to Play: "}{selectedMusic.title}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={styles.cameraBottomBar}>
@@ -293,7 +329,19 @@ export const UploadScreen: React.FC = () => {
             resizeMode="cover"
             repeat
             muted={muteOriginalAudio}
+            mixWithOthers="mix"
           />
+          {(selectedMusic?.audio_stream_url || selectedMusic?.audio_url) ? (
+            <Video
+              source={{ uri: selectedMusic.audio_stream_url || selectedMusic.audio_url }}
+              style={{ width: 0, height: 0 }}
+              repeat
+              paused={false}
+              mixWithOthers="mix"
+              disableFocus
+              ignoreSilentSwitch="ignore"
+            />
+          ) : null}
           {activeFilterObj.tint !== "transparent" && (
             <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { backgroundColor: activeFilterObj.tint }]} />
           )}
