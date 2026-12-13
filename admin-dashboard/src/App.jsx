@@ -3,6 +3,7 @@ import { adminApi } from "./api";
 
 const TABS = [
   "Analytics",
+  "Withdrawals & Payouts",
   "Send Notifications",
   "AI Moderation Queue",
   "Appeals",
@@ -58,6 +59,7 @@ export default function App() {
   const [tab, setTab] = useState("Analytics");
 
   const [analytics, setAnalytics] = useState(null);
+  const [withdrawals, setWithdrawals] = useState([]);
   const [modQueue, setModQueue] = useState([]);
   const [appeals, setAppeals] = useState([]);
   const [blueTicks, setBlueTicks] = useState([]);
@@ -65,6 +67,15 @@ export default function App() {
   const [reports, setReports] = useState([]);
   const [logs, setLogs] = useState([]);
   const [settings, setSettings] = useState(null);
+
+  // Settings Form State
+  const [rpKeyId, setRpKeyId] = useState("");
+  const [rpKeySecret, setRpKeySecret] = useState("");
+  const [rpMode, setRpMode] = useState("test");
+  const [coinRate, setCoinRate] = useState("1.00");
+  const [giftComm, setGiftComm] = useState("10");
+  const [minWithdraw, setMinWithdraw] = useState("100");
+  const [settingsStatus, setSettingsStatus] = useState("");
 
   // Admin Custom Notification State
   const [notifTarget, setNotifTarget] = useState("user");
@@ -76,6 +87,7 @@ export default function App() {
   const loadTab = async (activeTab) => {
     try {
       if (activeTab === "Analytics") setAnalytics((await adminApi.getAnalytics()).data);
+      if (activeTab === "Withdrawals & Payouts") setWithdrawals((await adminApi.getWithdrawals()).data.results || []);
       if (activeTab === "Send Notifications") setUsers((await adminApi.getUsers()).data.results || []);
       if (activeTab === "AI Moderation Queue") setModQueue((await adminApi.getModerationQueue()).data.results || []);
       if (activeTab === "Appeals") setAppeals((await adminApi.getAppeals()).data.results || []);
@@ -83,7 +95,16 @@ export default function App() {
       if (activeTab === "Users & Bans") setUsers((await adminApi.getUsers()).data.results || []);
       if (activeTab === "Reports") setReports((await adminApi.getReports()).data.results || []);
       if (activeTab === "Moderation Logs") setLogs((await adminApi.getModerationLogs()).data.results || []);
-      if (activeTab === "Platform Settings") setSettings((await adminApi.getSettings()).data);
+      if (activeTab === "Platform Settings") {
+        const s = (await adminApi.getSettings()).data;
+        setSettings(s);
+        setRpKeyId(s.razorpay_key_id || "");
+        setRpKeySecret("");
+        setRpMode(s.razorpay_mode || "test");
+        setCoinRate(String(s.coin_inr_rate || "1.00"));
+        setGiftComm(String(s.gift_commission_percent ?? "10"));
+        setMinWithdraw(String(s.min_withdrawal_coins ?? "100"));
+      }
     } catch (e) {
       if (e.response?.status === 401 || e.response?.status === 403) {
         localStorage.removeItem("admin_access_token");
@@ -130,6 +151,29 @@ export default function App() {
     }
   };
 
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    setSettingsStatus("");
+    try {
+      const payload = {
+        coin_inr_rate: coinRate,
+        gift_commission_percent: parseInt(giftComm, 10),
+        min_withdrawal_coins: parseInt(minWithdraw, 10),
+        razorpay_key_id: rpKeyId.trim(),
+        razorpay_mode: rpMode,
+      };
+      if (rpKeySecret.trim()) {
+        payload.razorpay_key_secret = rpKeySecret.trim();
+      }
+      const res = await adminApi.updateSettings(payload);
+      setSettings(res.data);
+      setRpKeySecret("");
+      setSettingsStatus("Platform & Razorpay settings saved successfully!");
+    } catch (err) {
+      setSettingsStatus(err.response?.data?.detail || "Failed to save settings.");
+    }
+  };
+
   if (!token) {
     return (
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "100vh" }}>
@@ -147,7 +191,10 @@ export default function App() {
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <aside style={{ width: 240, background: "#020617", padding: 20, borderRight: "1px solid #1e293b" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}><img src="/tixo_logo.png" alt="Tixo" style={{ width: 36, height: 36, borderRadius: 8 }} /><h2 style={{ color: "#ec4899", margin: 0 }}>Tixo Admin</h2></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+          <img src="/tixo_logo.png" alt="Tixo" style={{ width: 36, height: 36, borderRadius: 8 }} />
+          <h2 style={{ color: "#ec4899", margin: 0 }}>Tixo Admin</h2>
+        </div>
         {TABS.map((t) => (
           <div
             key={t}
@@ -184,6 +231,85 @@ export default function App() {
               <div key={k} style={cardStyle}>
                 <div style={{ color: "#94a3b8", fontSize: 12, textTransform: "uppercase" }}>{k.replaceAll("_", " ")}</div>
                 <div style={{ fontSize: 26, fontWeight: 700, marginTop: 6 }}>{String(v)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "Withdrawals & Payouts" && (
+          <div>
+            {withdrawals.length === 0 && <div style={cardStyle}>No withdrawal requests yet.</div>}
+            {withdrawals.map((w) => (
+              <div key={w.id} style={cardStyle}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                  <div>
+                    <strong style={{ fontSize: 16 }}>@{w.creator_username || "creator"}</strong>
+                    {w.creator_phone ? <span style={{ color: "#94a3b8", marginLeft: 8 }}>({w.creator_phone})</span> : null}
+                    <div style={{ marginTop: 6 }}>
+                      Amount: <strong style={{ color: "#10b981", fontSize: 16 }}>₹{w.inr_amount}</strong> ({w.coins} Gift Coins)
+                    </div>
+                    <div style={{ marginTop: 6 }}>
+                      UPI ID: <code style={{ background: "#0f172a", padding: "3px 8px", borderRadius: 6, color: "#38bdf8", fontWeight: 700 }}>{w.upi_id || "N/A"}</code>
+                      {w.upi_id && (
+                        <button
+                          onClick={() => navigator.clipboard?.writeText(w.upi_id)}
+                          style={{ ...btnStyle("#334155"), padding: "3px 10px", fontSize: 12, marginLeft: 8 }}
+                        >
+                          Copy UPI
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span
+                      style={{
+                        padding: "5px 12px",
+                        borderRadius: 12,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        background:
+                          w.status === "paid" ? "#065f46" : w.status === "rejected" ? "#7f1d1d" : "#78350f",
+                        color: "#fff",
+                      }}
+                    >
+                      {w.status}
+                    </span>
+                  </div>
+                </div>
+                {(w.status === "pending" || w.status === "approved") && (
+                  <div style={{ marginTop: 12 }}>
+                    <button
+                      style={btnStyle("#10b981")}
+                      onClick={async () => {
+                        await adminApi.decideWithdrawal(w.id, "paid", "Paid via UPI");
+                        loadTab(tab);
+                      }}
+                    >
+                      Mark Completed (Paid)
+                    </button>
+                    {w.status === "pending" && (
+                      <button
+                        style={btnStyle("#3b82f6")}
+                        onClick={async () => {
+                          await adminApi.decideWithdrawal(w.id, "approve");
+                          loadTab(tab);
+                        }}
+                      >
+                        Approve
+                      </button>
+                    )}
+                    <button
+                      style={btnStyle("#ef4444")}
+                      onClick={async () => {
+                        await adminApi.decideWithdrawal(w.id, "reject", "Declined by admin");
+                        loadTab(tab);
+                      }}
+                    >
+                      Reject & Refund Coins
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -275,13 +401,42 @@ export default function App() {
         ))}
 
         {tab === "Platform Settings" && settings && (
-          <div style={cardStyle}>
-            <p>Coin to INR Rate: <strong>1 Coin = ₹{settings.coin_inr_rate}</strong></p>
-            <p>Platform Gift Commission: <strong>{settings.gift_commission_percent}%</strong></p>
-            <p>AI Auto-Reject Threshold: <strong>{settings.ai_auto_reject_threshold}</strong></p>
-            <p>AI Human Review Threshold: <strong>{settings.ai_human_review_threshold}</strong></p>
-            <p>Auto-Badge Rules: <strong>1K+ Ujla Blue • 5K+ Red • 10K+ Blue Tick</strong></p>
-          </div>
+          <form onSubmit={handleSaveSettings} style={{ ...cardStyle, maxWidth: 560 }}>
+            <h3 style={{ marginTop: 0, color: "#ec4899" }}>Razorpay Payment Gateway (UPI / QR / PhonePe)</h3>
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>Razorpay Key ID</label>
+            <input
+              placeholder="rzp_live_... or rzp_test_..."
+              value={rpKeyId}
+              onChange={(e) => setRpKeyId(e.target.value)}
+              style={inputStyle}
+            />
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>
+              Razorpay Key Secret {settings.has_razorpay_secret ? `(Saved: ${settings.razorpay_key_secret_masked})` : "(Not set)"}
+            </label>
+            <input
+              type="password"
+              placeholder={settings.has_razorpay_secret ? "Leave blank to keep existing secret" : "Enter Razorpay Key Secret"}
+              value={rpKeySecret}
+              onChange={(e) => setRpKeySecret(e.target.value)}
+              style={inputStyle}
+            />
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>Mode</label>
+            <select value={rpMode} onChange={(e) => setRpMode(e.target.value)} style={inputStyle}>
+              <option value="test">Test Mode</option>
+              <option value="live">Live Mode</option>
+            </select>
+
+            <h3 style={{ marginTop: 16 }}>Coin & Withdrawal Rules</h3>
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>Coin to INR Rate (1 Coin = ₹)</label>
+            <input value={coinRate} onChange={(e) => setCoinRate(e.target.value)} style={inputStyle} />
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>Platform Gift Commission (%)</label>
+            <input type="number" value={giftComm} onChange={(e) => setGiftComm(e.target.value)} style={inputStyle} />
+            <label style={{ fontSize: 12, color: "#94a3b8" }}>Minimum Withdrawal (Coins)</label>
+            <input type="number" value={minWithdraw} onChange={(e) => setMinWithdraw(e.target.value)} style={inputStyle} />
+
+            <button type="submit" style={btnStyle("#ec4899")}>Save Settings</button>
+            {settingsStatus && <p style={{ color: "#34d399", marginTop: 10 }}>{settingsStatus}</p>}
+          </form>
         )}
       </main>
     </div>

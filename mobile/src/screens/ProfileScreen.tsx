@@ -1,23 +1,24 @@
 import { useNavigation } from "@react-navigation/native";
 import React, { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
-  Dimensions,
+  FlatList,
   Image,
   Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { launchImageLibrary } from "react-native-image-picker";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
-import { api, API_BASE_URL } from "../services/api";
-
-const { width } = Dimensions.get("window");
-const GRID_ITEM_W = (width - 6) / 3;
+import { TixoIcon } from "../components/TixoIcon";
+import { api, API_BASE_URL, uploadFileToCloudinary } from "../services/api";
 
 export const ProfileScreen: React.FC = () => {
   const { theme, toggleTheme } = useAppTheme();
@@ -25,229 +26,518 @@ export const ProfileScreen: React.FC = () => {
   const nav = useNavigation<any>();
 
   const [me, setMe] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<"reels" | "liked" | "saved">("reels");
-  const [gridVideos, setGridVideos] = useState<any[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [blueModal, setBlueModal] = useState(false);
-  const [docType, setDocType] = useState("PAN");
-  const [docNum, setDocNum] = useState("");
-  const [reason, setReason] = useState("");
+  const [tab, setTab] = useState<"reels" | "liked" | "saved">("reels");
+  const [videos, setVideos] = useState<any[]>([]);
 
-  const load = async () => {
+  // Drawers & Modals
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [followModalType, setFollowModalType] = useState<"followers" | "following" | null>(null);
+  const [followList, setFollowList] = useState<any[]>([]);
+  const [followLoading, setFollowLoading] = useState(false);
+
+  // Edit Profile Form
+  const [editName, setEditName] = useState("");
+  const [editUsername, setEditUsername] = useState("");
+  const [editBio, setEditBio] = useState("");
+  const [editAvatarUrl, setEditAvatarUrl] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Settings Toggles
+  const [privateAccount, setPrivateAccount] = useState(false);
+  const [pushNotifs, setPushNotifs] = useState(true);
+
+  const hostBase = API_BASE_URL.replace("/api/v1", "");
+
+  const loadProfile = async () => {
     if (!isAuthed) return;
     try {
-      const [uRes, nRes] = await Promise.all([api.getMe(), api.getNotifications()]);
-      setMe(uRes.data);
-      const notifs = nRes.data.results || nRes.data || [];
-      setUnreadCount(notifs.filter((n: any) => !n.is_read).length);
-      const reelsRes = await api.getProfileReelsTab(uRes.data.username, activeTab);
-      setGridVideos(reelsRes.data.results || reelsRes.data || []);
+      const res = await api.getMe();
+      setMe(res.data);
+      setEditName(res.data.full_name || "");
+      setEditUsername(res.data.username || "");
+      setEditBio(res.data.bio || "");
+      setEditAvatarUrl(res.data.avatar_url || res.data.avatar || "");
+      const vids = await api.getProfileReelsTab(res.data.username, tab);
+      setVideos(vids.data.results || vids.data || []);
     } catch {}
   };
 
   useEffect(() => {
-    load();
-  }, [isAuthed, activeTab]);
+    loadProfile();
+  }, [isAuthed, tab]);
+
+  const openFollowModal = async (type: "followers" | "following") => {
+    if (!me?.id) return;
+    setFollowModalType(type);
+    setFollowLoading(true);
+    try {
+      const res = type === "followers" ? await api.getFollowers(me.id) : await api.getFollowing(me.id);
+      setFollowList(res.data.results || res.data || []);
+    } catch {
+      setFollowList([]);
+    }
+    setFollowLoading(false);
+  };
+
+  const handleToggleFollowInList = async (userId: string) => {
+    try {
+      const res = await api.toggleFollow(userId);
+      setFollowList((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, is_following: res.data.following } : u))
+      );
+      loadProfile();
+    } catch {}
+  };
+
+  const pickAvatarPhoto = async () => {
+    try {
+      const res = await launchImageLibrary({ mediaType: "photo", quality: 0.8 });
+      const asset = res.assets?.[0];
+      if (!asset?.uri) return;
+      const cfg = await api.getUploadConfig();
+      const cloudName = cfg.data?.cloudinary_cloud_name || "";
+      const uploadPreset = cfg.data?.cloudinary_upload_preset || "";
+      if (cloudName && uploadPreset) {
+        const url = await uploadFileToCloudinary(
+          asset.uri,
+          asset.type || "image/jpeg",
+          asset.fileName || "avatar.jpg",
+          "image",
+          cloudName,
+          uploadPreset
+        );
+        setEditAvatarUrl(url);
+      } else {
+        Alert.alert("Cloudinary Needed", "Set CLOUDINARY_CLOUD_NAME & CLOUDINARY_UPLOAD_PRESET on Render to upload profile photos.");
+      }
+    } catch {
+      Alert.alert("Photo Error", "Could not upload profile photo.");
+    }
+  };
+
+  const saveEditProfile = async () => {
+    setSavingProfile(true);
+    try {
+      const payload: any = {
+        full_name: editName.trim(),
+        username: editUsername.trim().toLowerCase(),
+        bio: editBio.trim(),
+      };
+      if (editAvatarUrl && editAvatarUrl.startsWith("http")) {
+        payload.avatar_url = editAvatarUrl;
+      }
+      const res = await api.updateMe(payload);
+      setMe(res.data);
+      setEditOpen(false);
+      Alert.alert("Saved", "Profile updated successfully!");
+    } catch (e: any) {
+      Alert.alert("Error", e?.response?.data?.username?.[0] || e?.response?.data?.detail || "Could not update profile.");
+    }
+    setSavingProfile(false);
+  };
 
   if (!isAuthed) {
     return (
-      <View style={[styles.guestBox, { backgroundColor: theme.bg }]}>
-        <Text style={[styles.guestTitle, { color: theme.text }]}>Sign In to Your Creator Profile</Text>
+      <View style={[styles.guestContainer, { backgroundColor: theme.bg }]}>
+        <View style={styles.guestAvatar}>
+          <TixoIcon name="profile" size={40} color="#EC4899" />
+        </View>
+        <Text style={[styles.guestTitle, { color: theme.text }]}>Sign in to Tixo</Text>
         <Text style={{ color: theme.subtext, textAlign: "center", marginBottom: 20 }}>
-          Apne Reels, Followers, Coins (1 Coin = ₹1) aur Verification Badges dekhne ke liye mobile number se login karein.
+          Verify with your Phone Number to save Reels, send 🪙 Coins, and chat with creators.
         </Text>
-        <TouchableOpacity onPress={openPhoneLogin} style={[styles.primaryBtn, { backgroundColor: theme.primary }]}>
-          <Text style={{ color: "#fff", fontWeight: "800" }}>Login with Mobile Number</Text>
+        <TouchableOpacity onPress={openPhoneLogin} style={styles.loginBtn}>
+          <Text style={{ color: "#fff", fontWeight: "800" }}>Login / Sign Up with Phone</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
-  const submitBlueTick = async () => {
-    if (!docNum.trim() || !reason.trim()) return Alert.alert("Required", "Enter document number and reason");
-    try {
-      await api.applyBlueTick({ category: "creator", document_type: docType, document_number_masked: docNum, reason });
-      setBlueModal(false);
-      Alert.alert("Submitted", "Your Blue Tick request has been sent to Admin.");
-    } catch (e: any) {
-      Alert.alert("Error", e.response?.data?.detail || "Could not submit request");
-    }
-  };
-
-  const hostBase = API_BASE_URL.replace("/api/v1", "");
+  const avatarSrc = me?.avatar
+    ? me.avatar.startsWith("http")
+      ? me.avatar
+      : `${hostBase}${me.avatar}`
+    : "";
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Top Header: Bell with Badge + Menu */}
-      <View style={styles.topHeader}>
-        <TouchableOpacity onPress={toggleTheme}>
-          <Text style={{ color: theme.subtext, fontSize: 13 }}>{theme.mode === "dark" ? "☀️ Light" : "🌙 Dark"}</Text>
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      {/* Top Bar: + Create Reel on Left, Bell & 3-Line Menu on Right */}
+      <View style={styles.topRow}>
+        <TouchableOpacity onPress={() => nav.navigate("Upload")} style={styles.topIconBtn}>
+          <TixoIcon name="plus" size={24} color={theme.text} />
         </TouchableOpacity>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <TouchableOpacity onPress={() => nav.navigate("NotificationsModal")} style={{ position: "relative" }}>
-            <Text style={{ fontSize: 22 }}>🔔</Text>
-            {unreadCount > 0 && (
-              <View style={styles.notifBadge}>
-                <Text style={styles.notifBadgeText}>{unreadCount}</Text>
-              </View>
-            )}
+
+        <Text style={[styles.topUsername, { color: theme.text }]} numberOfLines={1}>
+          @{me?.username || "tixo"}
+        </Text>
+
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+          <TouchableOpacity onPress={() => nav.navigate("NotificationsModal")}>
+            <TixoIcon name="bell" size={22} color={theme.text} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => nav.navigate("ModerationAppeal")}>
-            <Text style={{ color: theme.text, fontSize: 22 }}>☰</Text>
+          <TouchableOpacity onPress={() => setMenuOpen(true)}>
+            <TixoIcon name="menu" size={24} color={theme.text} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Profile Header matching screenshot */}
-      <View style={styles.profileRow}>
+      {/* Profile Header */}
+      <View style={styles.header}>
         <View style={styles.avatarRing}>
-          <View style={styles.avatarInner}>
-            <Text style={{ color: "#fff", fontSize: 28, fontWeight: "900" }}>
-              {(me?.username?.[0] || "C").toUpperCase()}
-            </Text>
-          </View>
+          {avatarSrc ? (
+            <Image source={{ uri: avatarSrc }} style={styles.avatarImg} />
+          ) : (
+            <View style={[styles.avatarImg, { backgroundColor: "#1E293B", alignItems: "center", justifyContent: "center" }]}>
+              <Text style={{ color: "#fff", fontSize: 30, fontWeight: "800" }}>
+                {(me?.username?.[0] || "T").toUpperCase()}
+              </Text>
+            </View>
+          )}
         </View>
-        <View style={{ flex: 1, marginLeft: 14 }}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={[styles.fullName, { color: theme.text }]}>{me?.full_name || me?.username}</Text>
-            <BlueTickBadge visible={me?.is_verified_blue_tick} tier={me?.verification_tier} size={18} />
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={[styles.name, { color: theme.text }]}>{me?.full_name || me?.username}</Text>
+            <BlueTickBadge visible={me?.is_verified_blue_tick} tier={me?.verification_tier} />
           </View>
-          <Text style={{ color: theme.subtext, marginBottom: 4 }}>@{me?.username}</Text>
-          <Text style={{ color: theme.text, fontSize: 13 }}>{me?.bio || "Tech Lover | Developer | Reels Creator 🚀"}</Text>
+          <Text style={{ color: theme.subtext, fontSize: 13 }}>@{me?.username}</Text>
+          {!!me?.bio && <Text style={{ color: theme.text, marginTop: 4, fontSize: 13 }}>{me.bio}</Text>}
         </View>
       </View>
 
-      {/* 3 Stats: Reels | Followers | Following */}
+      {/* Stats Row: Reels | Followers (tappable) | Following (tappable) */}
       <View style={styles.statsRow}>
         <View style={styles.statBox}>
-          <Text style={[styles.statNum, { color: theme.text }]}>{gridVideos.length}</Text>
+          <Text style={[styles.statNum, { color: theme.text }]}>{videos.length}</Text>
           <Text style={{ color: theme.subtext, fontSize: 12 }}>Reels</Text>
         </View>
-        <View style={[styles.divider, { backgroundColor: theme.border }]} />
-        <View style={styles.statBox}>
-          <Text style={[styles.statNum, { color: theme.text }]}>{me?.followers_count || 0}</Text>
+        <TouchableOpacity onPress={() => openFollowModal("followers")} style={styles.statBox}>
+          <Text style={[styles.statNum, { color: theme.text }]}>{me?.followers_count ?? 0}</Text>
           <Text style={{ color: theme.subtext, fontSize: 12 }}>Followers</Text>
-        </View>
-        <View style={[styles.divider, { backgroundColor: theme.border }]} />
-        <View style={styles.statBox}>
-          <Text style={[styles.statNum, { color: theme.text }]}>{me?.following_count || 0}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => openFollowModal("following")} style={styles.statBox}>
+          <Text style={[styles.statNum, { color: theme.text }]}>{me?.following_count ?? 0}</Text>
           <Text style={{ color: theme.subtext, fontSize: 12 }}>Following</Text>
-        </View>
+        </TouchableOpacity>
       </View>
 
-      {/* Action Buttons Row */}
-      <View style={styles.actionRow}>
-        <TouchableOpacity onPress={() => nav.navigate("Wallet")} style={[styles.followActionBtn, { backgroundColor: theme.primary }]}>
-          <Text style={{ color: "#fff", fontWeight: "800" }}>🪙 Coin Wallet</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => nav.navigate("Chat")} style={[styles.msgActionBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <Text style={{ color: theme.text, fontWeight: "700" }}>💬 Message</Text>
+      {/* Front Action Buttons: Coin Wallet & Message (Edit Profile is inside 3-line menu) */}
+      <View style={styles.actionsRow}>
+        <TouchableOpacity onPress={() => nav.navigate("Wallet")} style={[styles.actionBtn, { backgroundColor: theme.primary }]}>
+          <Text style={{ color: "#fff", fontWeight: "700" }}>🪙 Coin Wallet</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          onPress={() => setBlueModal(true)}
-          style={[styles.iconActionBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+          onPress={() => nav.navigate("Messages")}
+          style={[styles.actionBtn, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, flexDirection: "row", gap: 6 }]}
         >
-          <Text style={{ color: theme.blueTick, fontWeight: "800" }}>✓</Text>
+          <TixoIcon name="message" size={16} color={theme.text} />
+          <Text style={{ color: theme.text, fontWeight: "700" }}>Message</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Creator Center Banner */}
-      <TouchableOpacity onPress={() => nav.navigate("Wallet")} style={[styles.creatorCenter, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <Text style={{ fontSize: 24, marginRight: 12 }}>👑</Text>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: theme.text, fontWeight: "800" }}>Creator Center</Text>
-          <Text style={{ color: theme.subtext, fontSize: 12 }}>Track your reels performance & earn coins (1 Coin = ₹1)</Text>
-        </View>
-        <Text style={{ color: theme.subtext, fontSize: 18 }}>›</Text>
-      </TouchableOpacity>
-
-      {/* ONLY REELS Tabs: Reels | Liked | Saved (Zero Photo Posts) */}
-      <View style={[styles.tabsRow, { borderBottomColor: theme.border }]}>
-        {(["reels", "liked", "saved"] as const).map((t) => (
+      {/* Reels / Liked / Saved Tabs (Vector Icons) */}
+      <View style={[styles.tabsRow, { borderColor: theme.border }]}>
+        {(
+          [
+            { key: "reels", label: "Reels", icon: "reels" },
+            { key: "liked", label: "Liked", icon: "heart" },
+            { key: "saved", label: "Saved", icon: "bookmark" },
+          ] as const
+        ).map((t) => (
           <TouchableOpacity
-            key={t}
-            onPress={() => setActiveTab(t)}
-            style={[styles.tabItem, activeTab === t && { borderBottomColor: theme.primary, borderBottomWidth: 2 }]}
+            key={t.key}
+            onPress={() => setTab(t.key)}
+            style={[styles.tabBtn, tab === t.key && { borderBottomWidth: 2, borderBottomColor: theme.primary }]}
           >
-            <Text style={{ color: activeTab === t ? theme.text : theme.subtext, fontWeight: "700", textTransform: "capitalize" }}>
-              {t === "reels" ? "🎬 Reels" : t === "liked" ? "🤍 Liked" : "🔖 Saved"}
+            <TixoIcon name={t.icon} size={16} color={tab === t.key ? theme.primary : theme.subtext} />
+            <Text style={{ color: tab === t.key ? theme.text : theme.subtext, fontWeight: "700", fontSize: 13 }}>
+              {t.label}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      {/* 3-Column Reels Grid */}
-      <View style={styles.grid}>
-        {gridVideos.map((v) => (
-          <View key={v.id} style={[styles.gridTile, { backgroundColor: theme.card }]}>
-            {v.thumbnail ? (
-              <Image source={{ uri: v.thumbnail.startsWith("http") ? v.thumbnail : `${hostBase}${v.thumbnail}` }} style={StyleSheet.absoluteFill} />
-            ) : (
-              <View style={styles.placeholderTile}>
-                <Text style={{ color: theme.subtext, fontSize: 11 }}>{v.caption?.slice(0, 18) || "Reel"}</Text>
-              </View>
-            )}
-            <Text style={styles.viewCount}>▶ {v.views_count || 0}</Text>
+      <FlatList
+        data={videos}
+        numColumns={3}
+        keyExtractor={(v) => v.id}
+        contentContainerStyle={{ padding: 2 }}
+        renderItem={({ item }) => (
+          <View style={[styles.gridItem, { backgroundColor: theme.card }]}>
+            {item.thumbnail ? (
+              <Image source={{ uri: item.thumbnail }} style={StyleSheet.absoluteFillObject} />
+            ) : null}
+            <View style={styles.gridOverlay}>
+              <TixoIcon name="play" size={12} color="#fff" />
+              <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{item.views_count || 0}</Text>
+            </View>
           </View>
-        ))}
-      </View>
+        )}
+        ListEmptyComponent={
+          <Text style={{ color: theme.subtext, textAlign: "center", marginTop: 40 }}>No reels in {tab} yet.</Text>
+        }
+      />
 
-      <TouchableOpacity onPress={logout} style={{ margin: 20, alignItems: "center" }}>
-        <Text style={{ color: theme.danger, fontWeight: "700" }}>Logout (All Reels & Coins stay saved)</Text>
-      </TouchableOpacity>
+      {/* 3-LINE INSTAGRAM-STYLE MENU MODAL */}
+      <Modal visible={menuOpen} transparent animationType="slide">
+        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setMenuOpen(false)}>
+          <View style={[styles.sheet, { backgroundColor: theme.card }]}>
+            <View style={styles.sheetHandle} />
+            <Text style={[styles.sheetTitle, { color: theme.text }]}>Account & Settings</Text>
 
-      <Modal visible={blueModal} transparent animationType="slide">
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setEditOpen(true);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="edit" size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Edit Profile</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setSettingsOpen(true);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="settings" size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Settings & Privacy</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setTab("saved");
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="bookmark" size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Saved Reels</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                nav.navigate("Wallet");
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <Text style={{ fontSize: 19 }}>🪙</Text>
+              <Text style={[styles.menuText, { color: theme.text }]}>Coin Wallet & Earnings</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                nav.navigate("ModerationAppeal");
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="shield" size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Blue Tick & Moderation Appeals</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                toggleTheme();
+                setMenuOpen(false);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name={theme.mode === "dark" ? "sun" : "moon"} size={20} color={theme.text} />
+              <Text style={[styles.menuText, { color: theme.text }]}>
+                Switch to {theme.mode === "dark" ? "Light" : "Dark"} Mode
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                logout();
+              }}
+              style={[styles.menuRow, { borderBottomWidth: 0 }]}
+            >
+              <TixoIcon name="logout" size={20} color={theme.danger} />
+              <Text style={[styles.menuText, { color: theme.danger }]}>Logout</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* EDIT PROFILE MODAL */}
+      <Modal visible={editOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
-            <Text style={{ color: theme.text, fontSize: 18, fontWeight: "800", marginBottom: 10 }}>
-              Verification Badge (1K Ujla Blue • 5K Red • 10K Blue)
-            </Text>
-            <TextInput value={docType} onChangeText={setDocType} placeholder="Document Type (PAN / Aadhaar)" placeholderTextColor={theme.subtext} style={[styles.input, { color: theme.text, borderColor: theme.border }]} />
-            <TextInput value={docNum} onChangeText={setDocNum} placeholder="Masked ID (e.g. ABCDE****F)" placeholderTextColor={theme.subtext} style={[styles.input, { color: theme.text, borderColor: theme.border }]} />
-            <TextInput value={reason} onChangeText={setReason} placeholder="Reason for Blue Tick verification" placeholderTextColor={theme.subtext} multiline style={[styles.input, { color: theme.text, borderColor: theme.border, minHeight: 70 }]} />
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <TouchableOpacity onPress={() => setBlueModal(false)} style={{ padding: 12 }}>
-                <Text style={{ color: theme.subtext }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={submitBlueTick} style={{ backgroundColor: theme.blueTick, padding: 12, borderRadius: 8 }}>
-                <Text style={{ color: "#fff", fontWeight: "700" }}>Apply</Text>
+          <View style={[styles.sheet, { backgroundColor: theme.card }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Edit Profile</Text>
+              <TouchableOpacity onPress={() => setEditOpen(false)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity onPress={pickAvatarPhoto} style={{ alignSelf: "center", marginBottom: 14, alignItems: "center" }}>
+              {editAvatarUrl ? (
+                <Image source={{ uri: editAvatarUrl }} style={{ width: 74, height: 74, borderRadius: 37 }} />
+              ) : (
+                <View style={{ width: 74, height: 74, borderRadius: 37, backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" }}>
+                  <TixoIcon name="camera" size={26} color="#fff" />
+                </View>
+              )}
+              <Text style={{ color: theme.primary, fontWeight: "700", fontSize: 13, marginTop: 6 }}>Change Profile Photo</Text>
+            </TouchableOpacity>
+
+            <Text style={[styles.inputLabel, { color: theme.subtext }]}>Name</Text>
+            <TextInput
+              value={editName}
+              onChangeText={setEditName}
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+              placeholder="Your name"
+              placeholderTextColor={theme.subtext}
+            />
+
+            <Text style={[styles.inputLabel, { color: theme.subtext }]}>Username</Text>
+            <TextInput
+              value={editUsername}
+              onChangeText={setEditUsername}
+              autoCapitalize="none"
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+              placeholder="username"
+              placeholderTextColor={theme.subtext}
+            />
+
+            <Text style={[styles.inputLabel, { color: theme.subtext }]}>Bio</Text>
+            <TextInput
+              value={editBio}
+              onChangeText={setEditBio}
+              multiline
+              style={[styles.input, { color: theme.text, borderColor: theme.border, minHeight: 70 }]}
+              placeholder="Tell followers about yourself..."
+              placeholderTextColor={theme.subtext}
+            />
+
+            <TouchableOpacity onPress={saveEditProfile} disabled={savingProfile} style={[styles.saveBtn, { backgroundColor: theme.primary }]}>
+              <Text style={{ color: "#fff", fontWeight: "800" }}>{savingProfile ? "Saving..." : "Save Changes"}</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
-    </ScrollView>
+
+      {/* SETTINGS & PRIVACY MODAL */}
+      <Modal visible={settingsOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Settings & Privacy</Text>
+              <TouchableOpacity onPress={() => setSettingsOpen(false)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.settingRow, { borderBottomColor: theme.border }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <TixoIcon name="lock" size={18} color={theme.text} />
+                <Text style={{ color: theme.text, fontWeight: "600" }}>Private Account</Text>
+              </View>
+              <Switch value={privateAccount} onValueChange={setPrivateAccount} trackColor={{ true: "#EC4899" }} />
+            </View>
+            <View style={[styles.settingRow, { borderBottomColor: theme.border }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <TixoIcon name="bell" size={18} color={theme.text} />
+                <Text style={{ color: theme.text, fontWeight: "600" }}>Push Notifications</Text>
+              </View>
+              <Switch value={pushNotifs} onValueChange={setPushNotifs} trackColor={{ true: "#EC4899" }} />
+            </View>
+            <Text style={{ color: theme.subtext, fontSize: 12, marginTop: 14, textAlign: "center" }}>
+              Tixo App v2.0 • Connected to tixo-backend.onrender.com
+            </Text>
+          </View>
+        </View>
+      </Modal>
+
+      {/* FOLLOWERS / FOLLOWING LIST MODAL */}
+      <Modal visible={!!followModalType} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card, maxHeight: "75%" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>
+                {followModalType === "followers" ? "Followers" : "Following"}
+              </Text>
+              <TouchableOpacity onPress={() => setFollowModalType(null)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
+              </TouchableOpacity>
+            </View>
+            {followLoading ? (
+              <ActivityIndicator color={theme.primary} style={{ marginVertical: 24 }} />
+            ) : (
+              <ScrollView>
+                {followList.map((u) => (
+                  <View key={u.id} style={[styles.followRow, { borderBottomColor: theme.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.text, fontWeight: "700" }}>{u.full_name || u.username}</Text>
+                      <Text style={{ color: theme.subtext, fontSize: 12 }}>@{u.username}</Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => handleToggleFollowInList(u.id)}
+                      style={[
+                        styles.followToggleBtn,
+                        { backgroundColor: u.is_following ? theme.bg : theme.primary, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text style={{ color: u.is_following ? theme.text : "#fff", fontWeight: "700", fontSize: 12 }}>
+                        {u.is_following ? "Following" : "Follow"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                {followList.length === 0 && (
+                  <Text style={{ color: theme.subtext, textAlign: "center", marginVertical: 24 }}>
+                    No {followModalType} yet.
+                  </Text>
+                )}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  guestBox: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
-  guestTitle: { fontSize: 20, fontWeight: "800", marginBottom: 8 },
-  primaryBtn: { paddingVertical: 14, paddingHorizontal: 24, borderRadius: 12 },
-  topHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingTop: 14 },
-  notifBadge: { position: "absolute", top: -4, right: -6, backgroundColor: "#EF4444", borderRadius: 10, paddingHorizontal: 5, paddingVertical: 1 },
-  notifBadgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
-  profileRow: { flexDirection: "row", alignItems: "center", padding: 16 },
-  avatarRing: { width: 82, height: 82, borderRadius: 41, padding: 3, backgroundColor: "#EC4899" },
-  avatarInner: { flex: 1, borderRadius: 38, backgroundColor: "#1E293B", alignItems: "center", justifyContent: "center" },
-  fullName: { fontSize: 20, fontWeight: "800" },
-  statsRow: { flexDirection: "row", justifyContent: "space-around", alignItems: "center", paddingVertical: 10 },
-  statBox: { alignItems: "center" },
+  guestContainer: { flex: 1, justifyContent: "center", alignItems: "center", padding: 28 },
+  guestAvatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: "#18181B", alignItems: "center", justifyContent: "center", marginBottom: 14 },
+  guestTitle: { fontSize: 22, fontWeight: "800", marginBottom: 8 },
+  loginBtn: { backgroundColor: "#EC4899", paddingHorizontal: 22, paddingVertical: 13, borderRadius: 14 },
+  topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingTop: 18, paddingBottom: 8 },
+  topIconBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  topUsername: { fontSize: 16, fontWeight: "800", maxWidth: 180 },
+  header: { flexDirection: "row", paddingHorizontal: 16, paddingVertical: 12, alignItems: "center", gap: 14 },
+  avatarRing: { width: 78, height: 78, borderRadius: 39, borderWidth: 2.5, borderColor: "#EC4899", padding: 3 },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 36 },
+  name: { fontSize: 19, fontWeight: "800" },
+  statsRow: { flexDirection: "row", justifyContent: "space-around", paddingVertical: 10 },
+  statBox: { alignItems: "center", paddingHorizontal: 14, paddingVertical: 4 },
   statNum: { fontSize: 18, fontWeight: "800" },
-  divider: { width: 1, height: 26 },
-  actionRow: { flexDirection: "row", paddingHorizontal: 16, gap: 8, marginTop: 6 },
-  followActionBtn: { flex: 1, paddingVertical: 11, borderRadius: 10, alignItems: "center" },
-  msgActionBtn: { flex: 1, paddingVertical: 11, borderRadius: 10, alignItems: "center", borderWidth: 1 },
-  iconActionBtn: { width: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1 },
-  creatorCenter: { flexDirection: "row", alignItems: "center", margin: 16, padding: 14, borderRadius: 14, borderWidth: 1 },
-  tabsRow: { flexDirection: "row", borderBottomWidth: 1 },
-  tabItem: { flex: 1, alignItems: "center", paddingVertical: 12 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 2 },
-  gridTile: { width: GRID_ITEM_W, height: GRID_ITEM_W * 1.45, justifyContent: "flex-end", padding: 6 },
-  placeholderTile: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center", padding: 6 },
-  viewCount: { color: "#fff", fontSize: 11, fontWeight: "800", textShadowColor: "#000", textShadowRadius: 4 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "center", padding: 20 },
-  modalCard: { borderRadius: 16, padding: 20 },
-  input: { borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10 },
+  actionsRow: { flexDirection: "row", gap: 10, paddingHorizontal: 16, marginVertical: 8 },
+  actionBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  tabsRow: { flexDirection: "row", borderBottomWidth: 1, marginTop: 10 },
+  tabBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12 },
+  gridItem: { flex: 1 / 3, height: 150, margin: 2, borderRadius: 8, overflow: "hidden", justifyContent: "flex-end", padding: 6 },
+  gridOverlay: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.45)", alignSelf: "flex-start", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
+  sheetHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#52525B", alignSelf: "center", marginBottom: 14 },
+  sheetTitle: { fontSize: 18, fontWeight: "800", marginBottom: 12 },
+  menuRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14, borderBottomWidth: 1 },
+  menuText: { fontSize: 15, fontWeight: "600" },
+  inputLabel: { fontSize: 12, fontWeight: "700", marginBottom: 4 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, fontSize: 14 },
+  saveBtn: { paddingVertical: 13, borderRadius: 12, alignItems: "center", marginTop: 4 },
+  settingRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1 },
+  followRow: { flexDirection: "row", alignItems: "center", paddingVertical: 12, borderBottomWidth: 1 },
+  followToggleBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
 });

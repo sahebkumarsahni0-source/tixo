@@ -1,4 +1,4 @@
-﻿services:
+services:
   - type: web
     name: tixo-backend
     runtime: python
@@ -19,6 +19,8 @@
           property: connectionString
       - key: COIN_INR_RATE
         value: "1.00"
+      - key: SMS_PROVIDER
+        value: "console"
 
 databases:
   - name: tixo-db

@@ -160,6 +160,7 @@ class PhoneQuickAuthView(APIView):
             base_uname = f"user_{phone[-4:]}_{random.randint(100, 999)}"
             user = User.objects.create_user(
                 username=base_uname,
+                email=None,
                 phone=phone,
                 password=User.objects.make_random_password(),
                 full_name=f"Creator {phone[-4:]}",
@@ -191,6 +192,7 @@ class FirebasePhoneAuthView(APIView):
             base_uname = f"tixo_{phone[-4:]}_{random.randint(100, 999)}"
             user = User.objects.create_user(
                 username=base_uname,
+                email=None,
                 phone=phone,
                 password=User.objects.make_random_password(),
                 full_name=f"Tixo Creator {phone[-4:]}",

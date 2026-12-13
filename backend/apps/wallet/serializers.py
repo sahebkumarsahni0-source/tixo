@@ -14,13 +14,18 @@ class WalletSerializer(serializers.ModelSerializer):
     inr_equivalent = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     coin_to_inr_rate = serializers.SerializerMethodField()
     earned_inr_equivalent = serializers.SerializerMethodField()
+    withdrawable_inr_equivalent = serializers.SerializerMethodField()
+    purchased_coin_balance = serializers.SerializerMethodField()
 
     class Meta:
         model = Wallet
         fields = [
             "id",
             "coin_balance",
+            "earned_coin_balance",
+            "purchased_coin_balance",
             "inr_equivalent",
+            "withdrawable_inr_equivalent",
             "coin_to_inr_rate",
             "total_earned_coins",
             "earned_inr_equivalent",
@@ -35,6 +40,13 @@ class WalletSerializer(serializers.ModelSerializer):
     def get_earned_inr_equivalent(self, obj):
         rate = Decimal(str(getattr(settings, "COIN_INR_RATE", "1.00")))
         return str((Decimal(obj.total_earned_coins) * rate).quantize(Decimal("0.01")))
+
+    def get_withdrawable_inr_equivalent(self, obj):
+        rate = Decimal(str(getattr(settings, "COIN_INR_RATE", "1.00")))
+        return str((Decimal(obj.earned_coin_balance) * rate).quantize(Decimal("0.01")))
+
+    def get_purchased_coin_balance(self, obj):
+        return max(0, int(obj.coin_balance) - int(obj.earned_coin_balance))
 
 
 class CoinTransactionSerializer(serializers.ModelSerializer):
@@ -73,10 +85,27 @@ class GiftTransactionSerializer(serializers.ModelSerializer):
 
 
 class WithdrawalRequestSerializer(serializers.ModelSerializer):
+    creator_username = serializers.CharField(source="creator.username", read_only=True)
+    creator_full_name = serializers.CharField(source="creator.full_name", read_only=True)
+    creator_phone = serializers.CharField(source="creator.phone", read_only=True)
+
     class Meta:
         model = WithdrawalRequest
-        fields = ["id", "coins", "inr_amount", "upi_id", "bank_account_masked", "ifsc_code", "status", "admin_notes", "created_at"]
-        read_only_fields = ["id", "inr_amount", "status", "admin_notes", "created_at"]
+        fields = [
+            "id",
+            "creator_username",
+            "creator_full_name",
+            "creator_phone",
+            "coins",
+            "inr_amount",
+            "upi_id",
+            "bank_account_masked",
+            "ifsc_code",
+            "status",
+            "admin_notes",
+            "created_at",
+        ]
+        read_only_fields = ["id", "creator_username", "creator_full_name", "creator_phone", "inr_amount", "status", "admin_notes", "created_at"]
 
     def validate(self, attrs):
         if attrs["coins"] < 100:

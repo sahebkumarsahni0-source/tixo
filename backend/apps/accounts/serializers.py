@@ -5,6 +5,7 @@ from .models import BlueTickRequest, Follow, User, UserDevice
 
 class UserPublicSerializer(serializers.ModelSerializer):
     is_following = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -14,12 +15,18 @@ class UserPublicSerializer(serializers.ModelSerializer):
             "full_name",
             "bio",
             "avatar",
+            "avatar_url",
             "verification_tier",
             "is_verified_blue_tick",
             "followers_count",
             "following_count",
             "is_following",
         ]
+
+    def get_avatar(self, obj):
+        if obj.avatar_url:
+            return obj.avatar_url
+        return obj.avatar.url if obj.avatar else ""
 
     def get_is_following(self, obj):
         request = self.context.get("request")
@@ -29,6 +36,8 @@ class UserPublicSerializer(serializers.ModelSerializer):
 
 
 class UserMeSerializer(serializers.ModelSerializer):
+    avatar = serializers.SerializerMethodField()
+
     class Meta:
         model = User
         fields = [
@@ -39,6 +48,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "full_name",
             "bio",
             "avatar",
+            "avatar_url",
             "verification_tier",
             "is_verified_blue_tick",
             "blue_tick_verified_at",
@@ -63,6 +73,22 @@ class UserMeSerializer(serializers.ModelSerializer):
             "is_staff",
             "date_joined",
         ]
+
+    def get_avatar(self, obj):
+        if obj.avatar_url:
+            return obj.avatar_url
+        return obj.avatar.url if obj.avatar else ""
+
+    def validate_username(self, value):
+        cleaned = value.strip().lower()
+        if not re.match(r"^[a-zA-Z0-9_.]{3,30}$", cleaned):
+            raise serializers.ValidationError("Username must be 3-30 chars (letters, numbers, _, .).")
+        qs = User.objects.filter(username__iexact=cleaned)
+        if self.instance:
+            qs = qs.exclude(id=self.instance.id)
+        if qs.exists():
+            raise serializers.ValidationError("Username already taken.")
+        return cleaned
 
 
 class OTPRequestSerializer(serializers.Serializer):

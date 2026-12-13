@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.response import Response
@@ -19,14 +20,33 @@ class MessageSerializer(serializers.ModelSerializer):
 
 class ChatRoomSerializer(serializers.ModelSerializer):
     participants = serializers.SerializerMethodField()
+    last_message = serializers.SerializerMethodField()
+    unread_count = serializers.SerializerMethodField()
 
     class Meta:
         model = ChatRoom
-        fields = ["id", "is_group", "name", "participants", "created_at"]
+        fields = ["id", "is_group", "name", "participants", "last_message", "unread_count", "created_at"]
 
     def get_participants(self, obj):
         users = User.objects.filter(id__in=obj.participants.values_list("user_id", flat=True))
-        return UserPublicSerializer(users, many=True).data
+        return UserPublicSerializer(users, many=True, context=self.context).data
+
+    def get_last_message(self, obj):
+        msg = obj.messages.order_by("-created_at").first()
+        if not msg:
+            return None
+        return {
+            "id": str(msg.id),
+            "text": msg.text,
+            "sender_id": str(msg.sender_id),
+            "created_at": msg.created_at.isoformat(),
+        }
+
+    def get_unread_count(self, obj):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return 0
+        return obj.messages.filter(is_read=False).exclude(sender=req.user).count()
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -41,7 +61,7 @@ class ChatRoomListCreateView(APIView):
     def get(self, request):
         room_ids = ChatParticipant.objects.filter(user=request.user).values_list("room_id", flat=True)
         rooms = ChatRoom.objects.filter(id__in=room_ids).order_by("-created_at")
-        return Response(ChatRoomSerializer(rooms, many=True).data)
+        return Response(ChatRoomSerializer(rooms, many=True, context={"request": request}).data)
 
     def post(self, request):
         participant_ids = request.data.get("participant_ids", [])
@@ -56,14 +76,45 @@ class ChatRoomListCreateView(APIView):
             if str(uid) != str(request.user.id):
                 u = get_object_or_404(User, id=uid, is_banned=False)
                 ChatParticipant.objects.get_or_create(room=room, user=u)
-        return Response(ChatRoomSerializer(room).data, status=status.HTTP_201_CREATED)
+        return Response(ChatRoomSerializer(room, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+class DirectMessageRoomView(APIView):
+    def post(self, request, user_id):
+        target = get_object_or_404(User, id=user_id, is_banned=False)
+        if target.id == request.user.id:
+            return Response({"detail": "Cannot start DM with yourself."}, status=status.HTTP_400_BAD_REQUEST)
+
+        my_room_ids = ChatParticipant.objects.filter(user=request.user).values_list("room_id", flat=True)
+        existing_room = (
+            ChatRoom.objects.filter(id__in=my_room_ids, is_group=False, participants__user=target)
+            .distinct()
+            .first()
+        )
+        if existing_room:
+            return Response(ChatRoomSerializer(existing_room, context={"request": request}).data)
+
+        room = ChatRoom.objects.create(is_group=False, name="", created_by=request.user)
+        ChatParticipant.objects.create(room=room, user=request.user, is_admin=True)
+        ChatParticipant.objects.create(room=room, user=target)
+        return Response(ChatRoomSerializer(room, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+class MessageUsersSearchView(APIView):
+    def get(self, request):
+        q = request.query_params.get("q", "").strip()
+        qs = User.objects.filter(is_banned=False).exclude(id=request.user.id)
+        if q:
+            qs = qs.filter(Q(username__icontains=q) | Q(full_name__icontains=q))
+        return Response(UserPublicSerializer(qs.order_by("-followers_count")[:25], many=True, context={"request": request}).data)
 
 
 class RoomMessagesView(APIView):
     def get(self, request, room_id):
         get_object_or_404(ChatParticipant, room_id=room_id, user=request.user)
-        msgs = Message.objects.filter(room_id=room_id).select_related("sender")
-        return Response(MessageSerializer(msgs, many=True).data)
+        Message.objects.filter(room_id=room_id, is_read=False).exclude(sender=request.user).update(is_read=True)
+        msgs = Message.objects.filter(room_id=room_id).select_related("sender").order_by("created_at")
+        return Response(MessageSerializer(msgs, many=True, context={"request": request}).data)
 
     def post(self, request, room_id):
         get_object_or_404(ChatParticipant, room_id=room_id, user=request.user)
@@ -73,7 +124,7 @@ class RoomMessagesView(APIView):
         msg = Message.objects.create(room_id=room_id, sender=request.user, text=text, media_url=request.data.get("media_url", ""))
         for p in ChatParticipant.objects.filter(room_id=room_id).exclude(user=request.user).select_related("user"):
             notify_user(p.user, "new_message", f"New message from @{request.user.username}", text[:120], actor=request.user, data={"room_id": str(room_id)})
-        return Response(MessageSerializer(msg).data, status=status.HTTP_201_CREATED)
+        return Response(MessageSerializer(msg, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
 class NotificationListView(generics.ListAPIView):

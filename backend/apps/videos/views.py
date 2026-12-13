@@ -1,16 +1,18 @@
+import os
 import re
+import requests as http_requests
 from django.db import transaction
 from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import Follow, User
 from apps.accounts.serializers import UserPublicSerializer
 from apps.moderation.services import analyze_text_safety, run_video_moderation_pipeline
-from .models import Hashtag, MusicTrack, Report, Video, VideoComment, VideoLike, VideoSave
+from .models import Hashtag, MusicTrack, Report, SavedMusic, Video, VideoComment, VideoLike, VideoRepost, VideoSave
 from .serializers import (
     HashtagSerializer,
     MusicTrackSerializer,
@@ -19,6 +21,89 @@ from .serializers import (
     VideoSerializer,
     VideoUploadSerializer,
 )
+
+FALLBACK_TRENDING_SONGS = [
+    {
+        "external_id": "itunes_fallback_1",
+        "title": "Kajri Gaavela Kamariya",
+        "artist": "Neelkamal Singh, Vinay Vinayak",
+        "duration_seconds": 255,
+        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/55/31/98/5531987b-92c4-2d1a-56d3-2285a080886a/cover.jpg/200x200bb.jpg",
+        "audio_url": "",
+    },
+    {
+        "external_id": "itunes_fallback_2",
+        "title": "Sohnea",
+        "artist": "Miss Pooja",
+        "duration_seconds": 269,
+        "cover_url": "",
+        "audio_url": "",
+    },
+    {
+        "external_id": "itunes_fallback_3",
+        "title": "Aail Badu Nache",
+        "artist": "Ritesh Pandey, Shilpi Raj",
+        "duration_seconds": 217,
+        "cover_url": "",
+        "audio_url": "",
+    },
+    {
+        "external_id": "itunes_fallback_4",
+        "title": "Kala Chashma",
+        "artist": "Amar Arshi, Badshah, Neha Kakkar",
+        "duration_seconds": 187,
+        "cover_url": "",
+        "audio_url": "",
+    },
+    {
+        "external_id": "itunes_fallback_5",
+        "title": "Dilwa Ke Raniya",
+        "artist": "Manish Samrat",
+        "duration_seconds": 235,
+        "cover_url": "",
+        "audio_url": "",
+    },
+]
+
+
+def _get_or_create_external_music(ext: dict) -> MusicTrack | None:
+    if not ext or not isinstance(ext, dict):
+        return None
+    title = str(ext.get("title", "")).strip()[:120]
+    artist = str(ext.get("artist", "Unknown Artist")).strip()[:120]
+    if not title:
+        return None
+    external_id = str(ext.get("external_id", "")).strip()[:120]
+    cover_url = str(ext.get("cover_url", "")).strip()[:1000]
+    audio_url = str(ext.get("audio_url", "")).strip()[:1000]
+    duration_seconds = int(ext.get("duration_seconds") or 30)
+
+    track = None
+    if external_id:
+        track = MusicTrack.objects.filter(external_id=external_id).first()
+    if not track:
+        track = MusicTrack.objects.filter(title__iexact=title, artist__iexact=artist).first()
+    if not track:
+        track = MusicTrack.objects.create(
+            title=title,
+            artist=artist,
+            external_id=external_id,
+            cover_url=cover_url,
+            audio_url=audio_url,
+            duration_seconds=max(1, duration_seconds),
+            is_copyright_cleared=True,
+        )
+    else:
+        changed = False
+        if cover_url and not track.cover_url:
+            track.cover_url = cover_url
+            changed = True
+        if audio_url and not track.audio_url:
+            track.audio_url = audio_url
+            changed = True
+        if changed:
+            track.save(update_fields=["cover_url", "audio_url"])
+    return track
 
 
 class VideoFeedView(generics.ListAPIView):
@@ -37,7 +122,7 @@ class VideoFeedView(generics.ListAPIView):
             following_ids = Follow.objects.filter(follower=self.request.user).values_list("following_id", flat=True)
             qs = qs.filter(creator_id__in=following_ids)
 
-        return qs.order_by("-creator__is_verified_blue_tick", "-likes_count", "-views_count", "-created_at")
+        return qs.order_by("-created_at", "-creator__is_verified_blue_tick", "-likes_count")
 
 
 class ExploreView(APIView):
@@ -64,8 +149,18 @@ class ExploreView(APIView):
         })
 
 
+class UploadConfigView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        return Response({
+            "cloudinary_cloud_name": os.getenv("CLOUDINARY_CLOUD_NAME", "").strip(),
+            "cloudinary_upload_preset": os.getenv("CLOUDINARY_UPLOAD_PRESET", "").strip(),
+        })
+
+
 class VideoUploadView(APIView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def post(self, request):
         if not request.user.can_upload():
@@ -82,10 +177,20 @@ class VideoUploadView(APIView):
         if data.get("music_id"):
             music = get_object_or_404(MusicTrack, id=data["music_id"])
             MusicTrack.objects.filter(id=music.id).update(usage_count=F("usage_count") + 1)
+        elif data.get("external_music"):
+            music = _get_or_create_external_music(data["external_music"])
+            if music:
+                MusicTrack.objects.filter(id=music.id).update(usage_count=F("usage_count") + 1)
 
         video = Video.objects.create(
             creator=request.user,
-            raw_file=data["video_file"],
+            raw_file=data.get("video_file"),
+            video_url=data.get("video_url", ""),
+            thumbnail_url=data.get("thumbnail_url", ""),
+            duration_seconds=data.get("duration_seconds", 15.0),
+            filter_name=data.get("filter_name", "normal"),
+            location=data.get("location", ""),
+            mute_original_audio=data.get("mute_original_audio", False),
             caption=data.get("caption", ""),
             music=music,
             visibility=data["visibility"],
@@ -167,6 +272,20 @@ class ToggleVideoSaveView(APIView):
         return Response({"saved": True}, status=status.HTTP_201_CREATED)
 
 
+class ToggleVideoRepostView(APIView):
+    @transaction.atomic
+    def post(self, request, pk):
+        video = get_object_or_404(Video, id=pk, moderation_status="approved")
+        repost = VideoRepost.objects.filter(user=request.user, video=video).first()
+        if repost:
+            repost.delete()
+            Video.objects.filter(id=video.id, reposts_count__gt=0).update(reposts_count=F("reposts_count") - 1)
+            return Response({"reposted": False})
+        VideoRepost.objects.create(user=request.user, video=video)
+        Video.objects.filter(id=video.id).update(reposts_count=F("reposts_count") + 1)
+        return Response({"reposted": True}, status=status.HTTP_201_CREATED)
+
+
 class VideoShareView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -217,6 +336,114 @@ class MusicListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = MusicTrackSerializer
     queryset = MusicTrack.objects.filter(is_copyright_cleared=True).order_by("-usage_count")
+
+
+class MusicSearchView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        q = request.query_params.get("q", "").strip()
+        tab = request.query_params.get("tab", "foryou").strip().lower()
+
+        saved_ext_ids = set()
+        saved_ids = set()
+        if request.user.is_authenticated:
+            saved_qs = SavedMusic.objects.filter(user=request.user).select_related("music")
+            saved_ids = {str(s.music_id) for s in saved_qs}
+            saved_ext_ids = {s.music.external_id for s in saved_qs if s.music.external_id}
+
+        if tab == "saved":
+            if not request.user.is_authenticated:
+                return Response([])
+            tracks = [s.music for s in SavedMusic.objects.filter(user=request.user).select_related("music").order_by("-created_at")]
+            return Response([
+                {
+                    "id": str(t.id),
+                    "external_id": t.external_id,
+                    "title": t.title,
+                    "artist": t.artist,
+                    "cover_url": t.cover_url,
+                    "audio_url": t.audio_url or (t.audio_file.url if t.audio_file else ""),
+                    "duration_seconds": t.duration_seconds,
+                    "is_saved": True,
+                    "source": "saved",
+                }
+                for t in tracks
+            ])
+
+        if tab == "original":
+            qs = MusicTrack.objects.filter(is_copyright_cleared=True).order_by("-usage_count")[:25]
+            return Response([
+                {
+                    "id": str(t.id),
+                    "external_id": t.external_id,
+                    "title": t.title,
+                    "artist": t.artist,
+                    "cover_url": t.cover_url,
+                    "audio_url": t.audio_url or (t.audio_file.url if t.audio_file else ""),
+                    "duration_seconds": t.duration_seconds,
+                    "is_saved": str(t.id) in saved_ids,
+                    "source": "original",
+                }
+                for t in qs
+            ])
+
+        search_term = q or ("Bollywood trending hits" if tab == "trending" else "Arijit Singh Bhojpuri Punjabi hits")
+        results = []
+        try:
+            resp = http_requests.get(
+                "https://itunes.apple.com/search",
+                params={"term": search_term, "media": "music", "entity": "song", "limit": 20, "country": "IN"},
+                timeout=5,
+            )
+            if resp.status_code == 200:
+                for item in resp.json().get("results", []):
+                    ext_id = f"itunes_{item.get('trackId', '')}"
+                    results.append({
+                        "id": None,
+                        "external_id": ext_id,
+                        "title": item.get("trackName", "Unknown Track"),
+                        "artist": item.get("artistName", "Unknown Artist"),
+                        "cover_url": item.get("artworkUrl100", ""),
+                        "audio_url": item.get("previewUrl", ""),
+                        "duration_seconds": max(15, int((item.get("trackTimeMillis") or 30000) / 1000)),
+                        "is_saved": ext_id in saved_ext_ids,
+                        "source": "internet",
+                    })
+        except Exception:
+            pass
+
+        if not results:
+            for item in FALLBACK_TRENDING_SONGS:
+                if q and q.lower() not in item["title"].lower() and q.lower() not in item["artist"].lower():
+                    continue
+                results.append({
+                    "id": None,
+                    **item,
+                    "is_saved": item["external_id"] in saved_ext_ids,
+                    "source": "curated",
+                })
+
+        return Response(results)
+
+
+class ToggleSaveMusicView(APIView):
+    @transaction.atomic
+    def post(self, request):
+        music_id = request.data.get("music_id")
+        if music_id:
+            track = get_object_or_404(MusicTrack, id=music_id)
+        else:
+            track = _get_or_create_external_music(request.data)
+            if not track:
+                return Response({"detail": "Music title or music_id required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        existing = SavedMusic.objects.filter(user=request.user, music=track).first()
+        if existing:
+            existing.delete()
+            return Response({"saved": False, "music_id": str(track.id)})
+        SavedMusic.objects.create(user=request.user, music=track)
+        return Response({"saved": True, "music_id": str(track.id)}, status=status.HTTP_201_CREATED)
 
 
 class ReportCreateView(generics.CreateAPIView):

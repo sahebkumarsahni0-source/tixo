@@ -1,4 +1,3 @@
-import json
 import os
 import requests
 
@@ -39,6 +38,7 @@ def send_sms_otp(phone: str, otp_code: str) -> bool:
         )
         return resp.ok
 
+    # Console fallback for development
     print(f"[TIXO OTP] To {phone}: {otp_code}")
     return True
 
@@ -51,13 +51,9 @@ def verify_firebase_phone_id_token(id_token: str) -> str | None:
         import firebase_admin
         from firebase_admin import auth, credentials
 
-        if not firebase_admin._apps:
-            creds_json = os.getenv("FCM_CREDENTIALS_JSON", "").strip()
-            creds_path = os.getenv("FCM_CREDENTIALS_PATH", "").strip()
-            if creds_json:
-                firebase_admin.initialize_app(credentials.Certificate(json.loads(creds_json)))
-            elif creds_path and os.path.exists(creds_path):
-                firebase_admin.initialize_app(credentials.Certificate(creds_path))
+        creds_path = os.getenv("FCM_CREDENTIALS_PATH", "")
+        if not firebase_admin._apps and creds_path and os.path.exists(creds_path):
+            firebase_admin.initialize_app(credentials.Certificate(creds_path))
         decoded = auth.verify_id_token(id_token)
         return decoded.get("phone_number")
     except Exception:

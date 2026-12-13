@@ -19,6 +19,7 @@ class User(AbstractUser):
     full_name = models.CharField(max_length=120, blank=True)
     bio = models.TextField(max_length=300, blank=True)
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
+    avatar_url = models.URLField(max_length=1000, blank=True)
 
     # Tiered Automatic + Manual Verification Badges
     verification_tier = models.CharField(

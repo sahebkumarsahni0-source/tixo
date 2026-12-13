@@ -3,10 +3,11 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { PhoneAuthModal } from "./src/components/PhoneAuthModal";
+import { TixoIcon } from "./src/components/TixoIcon";
 import { ChatScreen } from "./src/screens/ChatScreen";
 import { ExploreScreen } from "./src/screens/ExploreScreen";
 import { HomeFeedScreen } from "./src/screens/HomeFeedScreen";
@@ -40,41 +41,73 @@ const Stack = createNativeStackNavigator();
 
 function MainTabs() {
   const { theme } = useAppTheme();
-  const { isAuthed, openPhoneLogin } = useAuth();
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarStyle: { backgroundColor: theme.card, borderTopColor: theme.border, height: 64 },
-        tabBarActiveTintColor: theme.primary,
+        tabBarShowLabel: false,
+        tabBarStyle: {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
+          height: 62,
+          paddingBottom: 6,
+          paddingTop: 6,
+        },
+        tabBarActiveTintColor: theme.text,
         tabBarInactiveTintColor: theme.subtext,
       }}
     >
-      <Tab.Screen name="Home" component={HomeFeedScreen} options={{ tabBarIcon: () => <Text>🏠</Text> }} />
-      <Tab.Screen name="Explore" component={ExploreScreen} options={{ tabBarIcon: () => <Text>🧭</Text> }} />
       <Tab.Screen
-        name="Upload"
-        component={UploadScreen}
-        listeners={{
-          tabPress: (e) => {
-            if (!isAuthed) {
-              e.preventDefault();
-              openPhoneLogin();
-            }
-          },
-        }}
+        name="Home"
+        component={HomeFeedScreen}
         options={{
-          tabBarLabel: () => null,
-          tabBarIcon: () => (
-            <View style={{ backgroundColor: "#EC4899", width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}>
-              <Text style={{ color: "#fff", fontSize: 22, fontWeight: "900" }}>+</Text>
+          tabBarIcon: ({ color, focused }) => (
+            <View style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 18, backgroundColor: focused ? "rgba(236,72,153,0.14)" : "transparent" }}>
+              <TixoIcon name="home" size={23} color={focused ? theme.primary : color} />
             </View>
           ),
         }}
       />
-      <Tab.Screen name="Reels" component={HomeFeedScreen} options={{ tabBarIcon: () => <Text>🎬</Text> }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ tabBarIcon: () => <Text>👤</Text> }} />
+      <Tab.Screen
+        name="Reels"
+        component={HomeFeedScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <TixoIcon name="reels" size={23} color={focused ? theme.primary : color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Messages"
+        component={ChatScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <TixoIcon name="message" size={22} color={focused ? theme.primary : color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Explore"
+        component={ExploreScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <TixoIcon name="search" size={23} color={focused ? theme.primary : color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <View>
+              <TixoIcon name="profile" size={23} color={focused ? theme.primary : color} />
+              <View style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 4, backgroundColor: "#EF4444" }} />
+            </View>
+          ),
+        }}
+      />
     </Tab.Navigator>
   );
 }
@@ -90,7 +123,6 @@ export default function App() {
 
   const toggleTheme = () => setTheme((prev) => (prev.mode === "dark" ? LightTheme : DarkTheme));
   const logout = async () => {
-    // Only clears local JWT tokens; all user reels, wallet coins & profile stay saved in backend
     await AsyncStorage.multiRemove(["access_token", "refresh_token"]);
     setIsAuthed(false);
   };
@@ -102,6 +134,7 @@ export default function App() {
           <NavigationContainer>
             <Stack.Navigator screenOptions={{ headerShown: false }}>
               <Stack.Screen name="MainTabs" component={MainTabs} />
+              <Stack.Screen name="Upload" component={UploadScreen} />
               <Stack.Screen name="Wallet" component={WalletScreen} />
               <Stack.Screen name="Chat" component={ChatScreen} />
               <Stack.Screen name="LiveStream" component={LiveStreamScreen} />

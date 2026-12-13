@@ -9,6 +9,9 @@ class PlatformSetting(models.Model):
     ai_auto_reject_threshold = models.FloatField(default=0.85)
     ai_human_review_threshold = models.FloatField(default=0.45)
     min_withdrawal_coins = models.PositiveIntegerField(default=100)
+    razorpay_key_id = models.CharField(max_length=120, blank=True)
+    razorpay_key_secret = models.CharField(max_length=120, blank=True)
+    razorpay_mode = models.CharField(max_length=16, default="test")
     updated_at = models.DateTimeField(auto_now=True)
 
     @classmethod

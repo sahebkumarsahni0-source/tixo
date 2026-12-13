@@ -33,6 +33,10 @@ export const adminApi = {
   resolveReport: (reportId, status = "resolved") =>
     client.post(`/admin-api/reports/${reportId}/resolve/`, { status }),
   getVideos: () => client.get("/admin-api/videos/"),
+  getWithdrawals: (status = "") =>
+    client.get(`/admin-api/withdrawals/${status ? `?status=${status}` : ""}`),
+  decideWithdrawal: (reqId, decision, admin_notes = "") =>
+    client.post(`/admin-api/withdrawals/${reqId}/decide/`, { decision, admin_notes }),
   getSettings: () => client.get("/admin-api/settings/"),
   updateSettings: (payload) => client.patch("/admin-api/settings/", payload),
 };

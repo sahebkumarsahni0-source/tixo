@@ -16,6 +16,7 @@ from .views import (
     AdminUserActionView,
     AdminUserListView,
     AdminVideosListView,
+    AdminWithdrawalDecideView,
     AdminWithdrawalsListView,
 )
 
@@ -36,5 +37,6 @@ urlpatterns = [
     path("videos/", AdminVideosListView.as_view(), name="admin-videos"),
     path("comments/<uuid:comment_id>/hide/", AdminCommentHideView.as_view(), name="admin-comment-hide"),
     path("withdrawals/", AdminWithdrawalsListView.as_view(), name="admin-withdrawals"),
+    path("withdrawals/<uuid:req_id>/decide/", AdminWithdrawalDecideView.as_view(), name="admin-withdrawal-decide"),
     path("settings/", AdminPlatformSettingsView.as_view(), name="admin-settings"),
 ]

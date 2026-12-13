@@ -20,6 +20,7 @@ class Wallet(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, related_name="wallet", on_delete=models.CASCADE)
     coin_balance = models.PositiveBigIntegerField(default=0)
+    earned_coin_balance = models.PositiveBigIntegerField(default=0)  # Only gift-earned coins can be withdrawn
     total_earned_coins = models.PositiveBigIntegerField(default=0)
     total_spent_coins = models.PositiveBigIntegerField(default=0)
     total_withdrawn_inr = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))

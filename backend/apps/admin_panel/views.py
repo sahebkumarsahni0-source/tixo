@@ -25,6 +25,9 @@ class IsAdminStaff(permissions.BasePermission):
 
 
 class PlatformSettingSerializer(serializers.ModelSerializer):
+    has_razorpay_secret = serializers.SerializerMethodField()
+    razorpay_key_secret_masked = serializers.SerializerMethodField()
+
     class Meta:
         model = PlatformSetting
         fields = [
@@ -33,8 +36,25 @@ class PlatformSettingSerializer(serializers.ModelSerializer):
             "ai_auto_reject_threshold",
             "ai_human_review_threshold",
             "min_withdrawal_coins",
+            "razorpay_key_id",
+            "razorpay_key_secret",
+            "has_razorpay_secret",
+            "razorpay_key_secret_masked",
+            "razorpay_mode",
             "updated_at",
         ]
+        extra_kwargs = {
+            "razorpay_key_secret": {"write_only": True, "required": False, "allow_blank": True},
+        }
+
+    def get_has_razorpay_secret(self, obj):
+        return bool((obj.razorpay_key_secret or "").strip())
+
+    def get_razorpay_key_secret_masked(self, obj):
+        sec = (obj.razorpay_key_secret or "").strip()
+        if not sec:
+            return ""
+        return ("*" * max(4, len(sec) - 4)) + sec[-4:]
 
 
 class AdminAnalyticsView(APIView):
@@ -59,6 +79,7 @@ class AdminAnalyticsView(APIView):
             "pending_appeals": Appeal.objects.filter(status="pending").count(),
             "pending_blue_ticks": BlueTickRequest.objects.filter(status="pending").count(),
             "open_reports": Report.objects.filter(status="open").count(),
+            "pending_withdrawals": WithdrawalRequest.objects.filter(status="pending").count(),
             "total_coin_purchases_inr": str(total_coin_purchases_inr),
             "total_gifts_coins": total_gifts_coins,
         })
@@ -332,7 +353,69 @@ class AdminCommentHideView(APIView):
 class AdminWithdrawalsListView(generics.ListAPIView):
     permission_classes = [IsAdminStaff]
     serializer_class = WithdrawalRequestSerializer
-    queryset = WithdrawalRequest.objects.order_by("-created_at")
+
+    def get_queryset(self):
+        st = self.request.query_params.get("status", "").strip()
+        qs = WithdrawalRequest.objects.select_related("creator").order_by("-created_at")
+        if st:
+            qs = qs.filter(status=st)
+        return qs
+
+
+class AdminWithdrawalDecideView(APIView):
+    permission_classes = [IsAdminStaff]
+
+    @transaction.atomic
+    def post(self, request, req_id):
+        from apps.wallet.models import Wallet
+        req = get_object_or_404(WithdrawalRequest.objects.select_for_update(), id=req_id)
+        decision = (request.data.get("decision") or "").strip().lower()
+        notes = (request.data.get("admin_notes") or "").strip()
+
+        if req.status in ("paid", "rejected"):
+            return Response({"detail": f"Withdrawal already {req.status}."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if decision in ("paid", "complete", "completed"):
+            req.status = "paid"
+            wallet, _ = Wallet.objects.select_for_update().get_or_create(user=req.creator)
+            wallet.total_withdrawn_inr += req.inr_amount
+            wallet.save(update_fields=["total_withdrawn_inr", "updated_at"])
+            CoinTransaction.objects.filter(
+                wallet=wallet, tx_type="withdrawal", metadata__withdrawal_id=str(req.id)
+            ).update(status="completed")
+            notify_user(
+                req.creator,
+                "withdrawal_paid",
+                "Withdrawal Completed!",
+                f"₹{req.inr_amount} ({req.coins} Coins) has been sent to {req.upi_id or 'your account'}.",
+                data={"withdrawal_id": str(req.id)},
+            )
+        elif decision == "approve":
+            req.status = "approved"
+        elif decision == "reject":
+            req.status = "rejected"
+            wallet, _ = Wallet.objects.select_for_update().get_or_create(user=req.creator)
+            wallet.coin_balance += int(req.coins)
+            wallet.earned_coin_balance += int(req.coins)
+            wallet.save(update_fields=["coin_balance", "earned_coin_balance", "updated_at"])
+            CoinTransaction.objects.filter(
+                wallet=wallet, tx_type="withdrawal", metadata__withdrawal_id=str(req.id)
+            ).update(status="failed")
+            notify_user(
+                req.creator,
+                "withdrawal_rejected",
+                "Withdrawal Rejected",
+                notes or f"Your withdrawal of ₹{req.inr_amount} was declined and {req.coins} Coins were refunded.",
+                data={"withdrawal_id": str(req.id)},
+            )
+        else:
+            return Response({"detail": "decision must be 'paid', 'approve', or 'reject'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        req.processed_by = request.user
+        if notes:
+            req.admin_notes = notes
+        req.save(update_fields=["status", "processed_by", "admin_notes"])
+        return Response(WithdrawalRequestSerializer(req).data)
 
 
 class AdminPlatformSettingsView(APIView):
