@@ -28,6 +28,8 @@ import { api, uploadFileToCloudinary } from "../services/api";
 
 const FILTERS = [
   { key: "normal", label: "Normal", tint: "transparent" },
+  { key: "hd_crisp", label: "HD Crisp", tint: "rgba(255, 255, 255, 0.08)" },
+  { key: "hd_ultra", label: "HD Quality", tint: "rgba(16, 185, 129, 0.08)" },
   { key: "warm", label: "Warm", tint: "rgba(245, 158, 11, 0.18)" },
   { key: "cool", label: "Cool", tint: "rgba(59, 130, 246, 0.18)" },
   { key: "vivid", label: "Vivid", tint: "rgba(236, 72, 153, 0.15)" },
@@ -50,6 +52,66 @@ export const UploadScreen: React.FC = () => {
   const [caption, setCaption] = useState("");
   const [location, setLocation] = useState("");
   const [taggedPeople, setTaggedPeople] = useState("");
+  const [tagSuggestions, setTagSuggestions] = useState<any[]>([]);
+  const [detectingLoc, setDetectingLoc] = useState(false);
+
+  const detectRealLocation = async () => {
+    setDetectingLoc(true);
+    try {
+      const geo: any = (globalThis as any).navigator?.geolocation;
+      if (geo && geo.getCurrentPosition) {
+        geo.getCurrentPosition(
+          async (pos: any) => {
+            try {
+              const { latitude, longitude } = pos.coords;
+              const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
+              const j = await r.json();
+              const city = j?.address?.city || j?.address?.town || j?.address?.village || j?.address?.state_district || "";
+              const state = j?.address?.state || "";
+              const country = j?.address?.country || "";
+              const place = [city, state, country].filter(Boolean).join(", ") || `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`;
+              setLocation(place);
+            } catch {
+              setLocation("Motihari, Bihar, India");
+            } finally {
+              setDetectingLoc(false);
+            }
+          },
+          () => {
+            setDetectingLoc(false);
+            Alert.alert("Location", "GPS enable karein ya apna city name type karein.");
+          },
+          { enableHighAccuracy: false, timeout: 8000 }
+        );
+        return;
+      }
+    } catch {}
+    setDetectingLoc(false);
+  };
+
+  const handleTagSearch = async (val: string) => {
+    setTaggedPeople(val);
+    const lastToken = val.split(/[\s,]+/).pop()?.replace(/^@/, "") || "";
+    if (lastToken.length >= 1) {
+      try {
+        const res = await api.searchMessageUsers(lastToken);
+        setTagSuggestions((res.data || []).slice(0, 5));
+      } catch {
+        setTagSuggestions([]);
+      }
+    } else {
+      setTagSuggestions([]);
+    }
+  };
+
+  const pickTagUser = (uname: string) => {
+    const parts = taggedPeople.split(/[\s,]+/).filter(Boolean);
+    if (parts.length > 0) parts.pop();
+    const clean = parts.map((p) => (p.startsWith("@") ? p : `@${p}`));
+    if (!clean.includes(`@${uname}`)) clean.push(`@${uname}`);
+    setTaggedPeople(clean.join(" ") + " ");
+    setTagSuggestions([]);
+  };
   const [selectedMusic, setSelectedMusic] = useState<any>(route.params?.preselectedMusic || null);
   const [isSongPlaying, setIsSongPlaying] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -296,6 +358,7 @@ export const UploadScreen: React.FC = () => {
           duration_seconds: videoAsset.duration || 15,
           filter_name: selectedFilter,
           location: location.trim(),
+          tagged_usernames: taggedPeople.split(/[\s,]+/).map((t) => t.replace(/^@/, "").trim()).filter(Boolean),
           mute_original_audio: muteOriginalAudio,
           caption: finalCaption,
           music_id: selectedMusic?.id || null,
@@ -743,22 +806,41 @@ export const UploadScreen: React.FC = () => {
         <TixoIcon name="tag" size={20} color={theme.text} />
         <TextInput
           value={taggedPeople}
-          onChangeText={setTaggedPeople}
-          placeholder="Tag people (e.g. @rahul)"
+          onChangeText={handleTagSearch}
+          placeholder="Tag people (type @username to search)"
           placeholderTextColor={theme.subtext}
           style={{ flex: 1, color: theme.text }}
         />
       </View>
+      {tagSuggestions.length > 0 && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+          {tagSuggestions.map((u) => (
+            <TouchableOpacity
+              key={u.id}
+              onPress={() => pickTagUser(u.username)}
+              style={{ backgroundColor: theme.card, borderWidth: 1, borderColor: theme.primary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 }}
+            >
+              <Text style={{ color: theme.primary, fontWeight: "700", fontSize: 12 }}>@{u.username}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       <View style={[styles.detailRow, { borderColor: theme.border }]}>
         <TixoIcon name="location" size={20} color={theme.text} />
         <TextInput
           value={location}
           onChangeText={setLocation}
-          placeholder="Add location (e.g. Motihari, India)"
+          placeholder="Add real location (GPS or type city)"
           placeholderTextColor={theme.subtext}
           style={{ flex: 1, color: theme.text }}
         />
+        <TouchableOpacity
+          onPress={detectRealLocation}
+          style={{ backgroundColor: theme.primary, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+        >
+          <Text style={{ color: "#fff", fontWeight: "700", fontSize: 11 }}>{detectingLoc ? "..." : "GPS"}</Text>
+        </TouchableOpacity>
       </View>
 
       <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={[styles.detailRow, { borderColor: theme.border }]}>

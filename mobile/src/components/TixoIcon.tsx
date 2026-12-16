@@ -459,5 +459,82 @@ export const TixoIcon: React.FC<Props> = ({
           <Path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
         </Svg>
       );
+    case "crown":
+      return (
+        <Svg {...common}>
+          <Path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "sparkles":
+      return (
+        <Svg {...common}>
+          <Path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <Path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" stroke={color} strokeWidth={1.6} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "bar-chart":
+      return (
+        <Svg {...common}>
+          <Path d="M4 20h16M7 20v-7M12 20V5M17 20v-10" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "headphones":
+      return (
+        <Svg {...common}>
+          <Path d="M4 14v-2a8 8 0 0 1 16 0v2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <Rect x={3} y={13} width={4} height={7} rx={2} stroke={color} strokeWidth={strokeWidth} />
+          <Rect x={17} y={13} width={4} height={7} rx={2} stroke={color} strokeWidth={strokeWidth} />
+        </Svg>
+      );
+    case "pin":
+      return (
+        <Svg {...common}>
+          <Path d="M15 4l5 5-3 3v4l-2 2-4-4-5 5-1-1 5-5-4-4 2-2h4l3-3z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "image":
+      return (
+        <Svg {...common}>
+          <Rect x={3} y={4} width={18} height={16} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+          <Circle cx={8.5} cy={9.5} r={1.5} fill={color} />
+          <Path d="M21 15l-5-5L5 20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case "phone":
+      return (
+        <Svg {...common}>
+          <Path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "smile":
+      return (
+        <Svg {...common}>
+          <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={strokeWidth} />
+          <Circle cx={9} cy={10} r={1.2} fill={color} />
+          <Circle cx={15} cy={10} r={1.2} fill={color} />
+          <Path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "clock":
+      return (
+        <Svg {...common}>
+          <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M12 7v5l3.5 2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "slash":
+      return (
+        <Svg {...common}>
+          <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M5.6 5.6l12.8 12.8" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "award":
+      return (
+        <Svg {...common}>
+          <Circle cx={12} cy={9} r={6} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M8.5 14l-1.5 7 5-2.5 5 2.5-1.5-7" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
   }
 };

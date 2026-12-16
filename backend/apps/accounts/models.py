@@ -8,9 +8,8 @@ from django.utils import timezone
 class User(AbstractUser):
     VERIFICATION_TIER_CHOICES = [
         ("none", "No Badge"),
-        ("ujla_blue", "Ujla Blue Tick (1K+ Followers)"),
-        ("red", "Red Tick (5K+ Followers)"),
-        ("blue", "Blue Tick (10K+ Followers / Verified)"),
+        ("yellow", "Yellow Tick (5K+ Followers)"),
+        ("blue", "Blue Tick (50K+ Followers / Verified)"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -39,23 +38,26 @@ class User(AbstractUser):
     followers_count = models.PositiveIntegerField(default=0)
     following_count = models.PositiveIntegerField(default=0)
 
+    # Presence, Privacy & Location
+    last_seen = models.DateTimeField(null=True, blank=True)
+    is_online = models.BooleanField(default=False)
+    last_location = models.CharField(max_length=120, blank=True)
+    allow_messages_from = models.CharField(max_length=20, default="everyone")
+
     def sync_verification_tier(self) -> str:
         """
         Automatically assigns tiered verification badge based on followers:
-        - 1,000+ followers -> ujla_blue (Ujla Blue Tick)
-        - 5,000+ followers -> red (Red Tick)
-        - 10,000+ followers -> blue (Blue Tick)
+        - 5,000+ (5K) followers -> yellow (Yellow/Gold Tick)
+        - 50,000+ (50K) followers or admin verified -> blue (Blue Tick)
         """
         prev_tier = self.verification_tier
-        if self.followers_count >= 10000 or self.is_verified_blue_tick:
+        if self.followers_count >= 50000 or self.is_verified_blue_tick:
             new_tier = "blue"
             self.is_verified_blue_tick = True
             if not self.blue_tick_verified_at:
                 self.blue_tick_verified_at = timezone.now()
         elif self.followers_count >= 5000:
-            new_tier = "red"
-        elif self.followers_count >= 1000:
-            new_tier = "ujla_blue"
+            new_tier = "yellow"
         else:
             new_tier = "none"
 
@@ -153,3 +155,15 @@ class UserDevice(models.Model):
     platform = models.CharField(max_length=20, default="android")
     is_active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class UserBlock(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    blocker = models.ForeignKey(User, related_name="blocked_users", on_delete=models.CASCADE)
+    blocked = models.ForeignKey(User, related_name="blocked_by", on_delete=models.CASCADE)
+    reason = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("blocker", "blocked")
+        indexes = [models.Index(fields=["blocker", "blocked"])]

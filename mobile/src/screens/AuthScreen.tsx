@@ -14,7 +14,14 @@ export const AuthScreen: React.FC<{ onAuthenticated: () => void }> = ({ onAuthen
   const [otpSent, setOtpSent] = useState(false);
 
   const handleRequestOtp = async () => {
-    if (!identifier.trim()) return Alert.alert("Error", "Enter phone or email");
+    const cleanId = identifier.trim();
+    if (!cleanId) return Alert.alert("Error", mode === "register" ? "Apna real 10-digit mobile number daalein" : "Enter phone or username");
+    if (mode === "register") {
+      const digits = cleanId.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 15 || new Set(digits.slice(-10)).size <= 1) {
+        return Alert.alert("Invalid Mobile Number", "Tixo ID sirf real 10-digit mobile number se hi banegi. Ek number se ek hi ID ban sakti hai.");
+      }
+    }
     try {
       const res = await api.requestOtp(identifier.trim(), mode);
       setOtpSent(true);
@@ -64,7 +71,7 @@ export const AuthScreen: React.FC<{ onAuthenticated: () => void }> = ({ onAuthen
       )}
 
       <TextInput
-        placeholder={mode === "login" ? "Username, Email, or Phone" : "Email or Phone"}
+        placeholder={mode === "login" ? "Username or Mobile Number" : "Real 10-digit Mobile Number (1 Number = 1 ID)"}
         placeholderTextColor={theme.subtext}
         value={identifier}
         onChangeText={setIdentifier}

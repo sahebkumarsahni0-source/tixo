@@ -1,5 +1,4 @@
-import { useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Alert,
   FlatList,
@@ -14,603 +13,647 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import {
-  Camera,
-  useCameraDevice,
-  useCameraPermission,
-  useMicrophonePermission,
-} from "react-native-vision-camera";
+import { Camera, useCameraDevice, useCameraPermission } from "react-native-vision-camera";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
 import { TixoIcon } from "../components/TixoIcon";
 import { api } from "../services/api";
 
-const GIFT_AMOUNTS = [10, 50, 100, 500];
+const VIRTUAL_GIFTS = [
+  { key: "rose", name: "Rose", coins: 1 },
+  { key: "heart", name: "Heart", coins: 5 },
+  { key: "fire", name: "Fire", coins: 10 },
+  { key: "diamond", name: "Diamond", coins: 50 },
+  { key: "crown", name: "Crown", coins: 100 },
+  { key: "rocket", name: "Tixo Rocket", coins: 500 },
+];
+
+const BEAUTY_FILTERS = [
+  { key: "natural", label: "Natural", tint: "transparent" },
+  { key: "hd_glow", label: "HD Glow", tint: "rgba(255, 255, 255, 0.08)" },
+  { key: "soft_skin", label: "Soft Skin", tint: "rgba(251, 207, 232, 0.12)" },
+  { key: "vivid", label: "Vivid", tint: "rgba(236, 72, 153, 0.10)" },
+  { key: "warm", label: "Warm", tint: "rgba(245, 158, 11, 0.12)" },
+];
 
 export const LiveStreamScreen: React.FC = () => {
   const { theme } = useAppTheme();
   const { isAuthed, openPhoneLogin } = useAuth();
-  const nav = useNavigation<any>();
-  const route = useRoute<any>();
-  const isFocused = useIsFocused();
-
   const [streams, setStreams] = useState<any[]>([]);
+  const [ranking, setRanking] = useState<any[]>([]);
+  const [rankingModal, setRankingModal] = useState(false);
   const [title, setTitle] = useState("");
-  const [activeStream, setActiveStream] = useState<any>(route.params?.stream || null);
-  const [isHost, setIsHost] = useState(false);
   const [me, setMe] = useState<any>(null);
-
-  const [cameraPos, setCameraPos] = useState<"front" | "back">("front");
-  const device = useCameraDevice(cameraPos);
-  const { hasPermission: hasCam, requestPermission: reqCam } = useCameraPermission();
-  const { hasPermission: hasMic, requestPermission: reqMic } = useMicrophonePermission();
-
+  const [activeRoom, setActiveRoom] = useState<any>(null);
+  const [isHost, setIsHost] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
   const [commentText, setCommentText] = useState("");
-  const [sendingComment, setSendingComment] = useState(false);
+  const [giftModal, setGiftModal] = useState(false);
+  const [giftSide, setGiftSide] = useState<"host" | "opponent">("host");
+  const [pkModal, setPkModal] = useState(false);
+  const [pkOpponentInput, setPkOpponentInput] = useState("");
+  const [beautyModal, setBeautyModal] = useState(false);
+  const [selectedBeauty, setSelectedBeauty] = useState("natural");
+  const [selectedComment, setSelectedComment] = useState<any>(null);
+  const [cameraPosition, setCameraPosition] = useState<"front" | "back">("front");
+  const device = useCameraDevice(cameraPosition);
+  const { hasPermission, requestPermission } = useCameraPermission();
 
-  const [giftOpen, setGiftOpen] = useState(false);
-  const [sendingGift, setSendingGift] = useState(false);
-  const [hostFollowing, setHostFollowing] = useState(false);
-
-  const pollRef = useRef<any>(null);
-
-  const loadStreams = async () => {
+  const load = async () => {
     try {
-      const res = await api.getActiveLiveStreams();
-      setStreams(res.data.results || res.data || []);
-    } catch {}
-  };
-
-  const loadComments = async (streamId: string) => {
-    try {
-      const res = await api.getLiveComments(streamId);
-      setComments(res.data || []);
+      const [streamsRes, meRes] = await Promise.all([
+        api.getActiveLiveStreams(),
+        isAuthed ? api.getMe().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+      ]);
+      setStreams(streamsRes.data.results || streamsRes.data || []);
+      setMe(meRes.data);
     } catch {}
   };
 
   useEffect(() => {
-    loadStreams();
-    if (isAuthed) {
-      api.getMe().then((r) => setMe(r.data)).catch(() => {});
-    }
+    load();
   }, [isAuthed]);
 
   useEffect(() => {
-    if (route.params?.stream) {
-      enterStream(route.params.stream, false);
-    }
-  }, [route.params?.stream?.id]);
-
-  useEffect(() => {
-    if (activeStream?.id && isFocused) {
-      loadComments(activeStream.id);
-      pollRef.current = setInterval(() => {
-        loadComments(activeStream.id);
-      }, 3000);
-    }
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [activeStream?.id, isFocused]);
-
-  const ensurePermissions = async () => {
-    const c = hasCam || (await reqCam());
-    const m = hasMic || (await reqMic());
-    return c && m;
-  };
-
-  const enterStream = async (stream: any, hostMode: boolean) => {
-    setIsHost(hostMode);
-    setActiveStream(stream);
-    setHostFollowing(!!stream?.host?.is_following);
-    if (!hostMode && stream?.id) {
+    if (!activeRoom?.id) return;
+    const fetchRoomState = async () => {
       try {
-        const res = await api.joinLiveStream(stream.id);
-        setActiveStream(res.data);
+        const res = await api.getLiveComments(activeRoom.id);
+        setComments(res.data || []);
       } catch {}
-    }
-  };
+    };
+    fetchRoomState();
+    const timer = setInterval(fetchRoomState, 3000);
+    return () => clearInterval(timer);
+  }, [activeRoom?.id]);
 
   const goLive = async () => {
-    if (!isAuthed) {
-      openPhoneLogin();
-      return;
-    }
-    const granted = await ensurePermissions();
-    if (!granted) {
-      Alert.alert("Permission Needed", "Live jaane ke liye Camera aur Microphone permission allow karein.");
-      return;
-    }
+    if (!isAuthed) return openPhoneLogin();
+    if (!hasPermission) await requestPermission();
     try {
-      const res = await api.startLiveStream(title.trim() || "Live with fans!");
-      await enterStream(res.data, true);
-      loadStreams();
+      const res = await api.startLiveStream(title || "Tixo Live Stream!", selectedBeauty);
+      setActiveRoom(res.data);
+      setIsHost(true);
+      setTitle("");
+      load();
     } catch (e: any) {
-      Alert.alert("Error", e.response?.data?.detail || "Cannot start live stream");
+      Alert.alert("Error", e.response?.data?.detail || "Could not start live stream");
+    }
+  };
+
+  const joinRoom = async (item: any) => {
+    try {
+      const res = await api.joinLiveStream(item.id);
+      setActiveRoom(res.data);
+      setIsHost(me?.id && item.host?.id === me.id);
+    } catch (e: any) {
+      Alert.alert("Blocked", e?.response?.data?.detail || "Could not join this LIVE.");
     }
   };
 
   const endLive = async () => {
-    if (!activeStream) return;
-    try {
-      await api.endLiveStream(activeStream.id);
-    } catch {}
-    setActiveStream(null);
+    if (!activeRoom) return;
+    if (isHost) {
+      try {
+        await api.endLiveStream(activeRoom.id);
+      } catch {}
+    }
+    setActiveRoom(null);
     setIsHost(false);
     setComments([]);
-    loadStreams();
+    load();
   };
 
-  const leaveStream = () => {
-    if (isHost) {
-      Alert.alert("End Live?", "Kya aap apna live stream band karna chahte hain?", [
-        { text: "Cancel", style: "cancel" },
-        { text: "End Live", style: "destructive", onPress: endLive },
-      ]);
-      return;
-    }
-    setActiveStream(null);
-    setComments([]);
-    if (route.params?.stream) {
-      nav.goBack();
-    }
-  };
-
-  const handleFollowHost = async () => {
-    if (!isAuthed) {
-      openPhoneLogin();
-      return;
-    }
-    if (!activeStream?.host?.id) return;
+  const openRanking = async () => {
     try {
-      const res = await api.toggleFollow(activeStream.host.id);
-      setHostFollowing(!!res.data?.following);
-    } catch {}
+      const res = await api.getLiveRanking();
+      setRanking(res.data || []);
+      setRankingModal(true);
+    } catch {
+      Alert.alert("Ranking", "Could not load LIVE ranking.");
+    }
   };
 
-  const handleFollowCommenter = async (userId: string) => {
-    if (!isAuthed) {
-      openPhoneLogin();
-      return;
+  const sendComment = async () => {
+    if (!isAuthed) return openPhoneLogin();
+    if (!commentText.trim() || !activeRoom) return;
+    try {
+      const res = await api.addLiveComment(activeRoom.id, commentText.trim());
+      setComments((prev) => [...prev, res.data]);
+      setCommentText("");
+    } catch (e: any) {
+      Alert.alert("Chat Restricted", e?.response?.data?.detail || "Could not send comment.");
     }
+  };
+
+  const followUser = async (userId: string) => {
+    if (!isAuthed) return openPhoneLogin();
     try {
       const res = await api.toggleFollow(userId);
-      const following = !!res.data?.following;
-      setComments((prev) =>
-        prev.map((c) => (c.user_id === userId ? { ...c, is_following: following } : c))
-      );
+      setComments((prev) => prev.map((c) => (c.user_id === userId ? { ...c, is_following: res.data.following } : c)));
+      if (activeRoom?.host?.id === userId) {
+        setActiveRoom((prev: any) => ({ ...prev, host: { ...prev.host, is_following: res.data.following } }));
+      }
     } catch {}
   };
 
-  const sendLiveComment = async () => {
-    if (!isAuthed) {
-      openPhoneLogin();
-      return;
-    }
-    const text = commentText.trim();
-    if (!text || !activeStream?.id || sendingComment) return;
-    setSendingComment(true);
+  const sendVirtualGift = async (giftKey: string) => {
+    if (!isAuthed) return openPhoneLogin();
+    if (!activeRoom?.id) return;
     try {
-      const res = await api.addLiveComment(activeStream.id, text);
-      setCommentText("");
-      setComments((prev) => [...prev, res.data]);
+      const res = await api.sendLiveVirtualGift(activeRoom.id, giftKey, giftSide);
+      setActiveRoom(res.data.stream);
+      setGiftModal(false);
+      Alert.alert("Gift Sent!", `Sent ${res.data.gift_name} (${res.data.coins} 🪙)!`);
     } catch (e: any) {
-      Alert.alert("Error", e.response?.data?.detail || "Comment send nahi ho paya");
-    } finally {
-      setSendingComment(false);
+      Alert.alert("Gift Failed", e.response?.data?.detail || "Insufficient coins.");
     }
   };
 
-  const sendGift = async (coins: number) => {
-    if (!isAuthed) {
-      setGiftOpen(false);
-      openPhoneLogin();
-      return;
-    }
-    if (!activeStream?.host?.id || sendingGift) return;
-    setSendingGift(true);
+  const handlePKAction = async (action: "start" | "end") => {
+    if (!activeRoom?.id) return;
     try {
-      await api.giftCoins({
-        receiver_id: activeStream.host.id,
-        coins,
-        livestream_id: activeStream.id,
-        message: `Live gift ${coins} coins`,
+      const res = await api.toggleLivePK(activeRoom.id, action, pkOpponentInput.trim());
+      setActiveRoom(res.data);
+      setPkModal(false);
+      setPkOpponentInput("");
+    } catch (e: any) {
+      Alert.alert("PK Battle", e?.response?.data?.detail || "Failed to update PK Battle.");
+    }
+  };
+
+  const handleGuestAction = async (action: "join" | "leave" | "remove" | "toggle_mute", userId?: string) => {
+    if (!isAuthed) return openPhoneLogin();
+    if (!activeRoom?.id) return;
+    try {
+      const res = await api.manageLiveGuest(activeRoom.id, action, userId);
+      setActiveRoom(res.data);
+    } catch (e: any) {
+      Alert.alert("Multi-Guest", e?.response?.data?.detail || "Could not update guest slot.");
+    }
+  };
+
+  const handleModerate = async (action: string) => {
+    if (!activeRoom?.id || !selectedComment) return;
+    try {
+      const res = await api.moderateLive(activeRoom.id, action, {
+        comment_id: selectedComment.id,
+        user_id: selectedComment.user_id,
       });
-      setActiveStream((prev: any) =>
-        prev ? { ...prev, total_coins_received: (prev.total_coins_received || 0) + coins } : prev
-      );
-      setGiftOpen(false);
-      Alert.alert("Gift Sent!", `🪙 ${coins} Coins (₹${coins}) @${activeStream.host.username} ko bhej diye gaye!`);
+      if (action === "delete_comment") {
+        setComments((prev) => prev.filter((c) => c.id !== selectedComment.id));
+      }
+      if (res.data?.moderators) {
+        setActiveRoom((prev: any) => ({ ...prev, moderators: res.data.moderators }));
+      }
+      setSelectedComment(null);
+      Alert.alert("Done", `Action applied: ${action.replace("_", " ")}`);
     } catch (e: any) {
-      Alert.alert("Insufficient Coins", e.response?.data?.detail || "Wallet me coins kam hain. Pehle coin buy karein.");
-    } finally {
-      setSendingGift(false);
+      Alert.alert("Moderation", e?.response?.data?.detail || "Permission denied.");
     }
   };
 
-  // ================= LIVE ROOM VIEW =================
-  if (activeStream) {
-    const host = activeStream.host || {};
-    const isSelfHost = isHost || (me?.id && host?.id === me.id);
+  const applyBeautyFilter = async (fltKey: string) => {
+    setSelectedBeauty(fltKey);
+    setBeautyModal(false);
+    if (activeRoom?.id && isHost) {
+      api.setLiveBeautyFilter(activeRoom.id, fltKey).catch(() => {});
+    }
+  };
 
-    return (
-      <KeyboardAvoidingView
-        style={styles.roomContainer}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        {/* Live Camera Feed when Host (shows creator face live!) or Blurred Host Backdrop for Viewers */}
-        <View style={styles.stage}>
-          {isSelfHost && device && hasCam ? (
-            <Camera
-              style={StyleSheet.absoluteFill}
-              device={device}
-              isActive={isFocused}
-              video
-              audio={hasMic}
-            />
-          ) : (
-            <>
-              {host.avatar_url ? (
-                <Image source={{ uri: host.avatar_url }} style={styles.stageBgImage} blurRadius={16} />
-              ) : null}
-              <View style={styles.stageOverlay} />
-              <View style={styles.centerHostPreview}>
-                {host.avatar_url ? (
-                  <Image source={{ uri: host.avatar_url }} style={styles.hostBigAvatar} />
-                ) : (
-                  <View style={[styles.hostBigAvatar, styles.hostAvatarFallback]}>
-                    <TixoIcon name="live" size={38} color="#fff" />
-                  </View>
-                )}
-                <Text style={styles.stageTitle}>{activeStream.title}</Text>
-                <Text style={styles.stageSub}>@{host.username} is Live</Text>
-              </View>
-            </>
-          )}
-        </View>
+  const activeFilterObj = BEAUTY_FILTERS.find((f) => f.key === (activeRoom?.beauty_filter || selectedBeauty)) || BEAUTY_FILTERS[0];
+  const canModerate = isHost || (me?.id && (activeRoom?.moderators || []).includes(me.id));
+  const pkTotal = (activeRoom?.pk_host_score || 0) + (activeRoom?.pk_opponent_score || 0);
+  const pkHostPct = pkTotal > 0 ? Math.round(((activeRoom?.pk_host_score || 0) / pkTotal) * 100) : 50;
 
-        {/* Top Bar: Host Info + Follow + Live Count + Flip Camera + Close */}
-        <View style={styles.roomTopBar}>
-          <View style={styles.hostPill}>
-            {host.avatar_url ? (
-              <Image source={{ uri: host.avatar_url }} style={styles.hostSmallAvatar} />
-            ) : (
-              <View style={[styles.hostSmallAvatar, styles.hostAvatarFallback]}>
-                <TixoIcon name="profile" size={16} color="#fff" />
-              </View>
-            )}
-            <View style={{ maxWidth: 115 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                <Text style={styles.hostName} numberOfLines={1}>
-                  @{host.username || "creator"}
-                </Text>
-                <BlueTickBadge visible={host.is_verified_blue_tick} tier={host.verification_tier} />
-              </View>
-              <Text style={styles.coinCountText}>🪙 {activeStream.total_coins_received || 0}</Text>
-            </View>
-            {!isSelfHost ? (
-              <TouchableOpacity
-                onPress={handleFollowHost}
-                style={[styles.hostFollowBtn, hostFollowing && styles.followingBtn]}
-              >
-                <Text style={styles.hostFollowText}>{hostFollowing ? "Following" : "Follow"}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {isSelfHost ? (
-              <TouchableOpacity
-                onPress={() => setCameraPos((p) => (p === "front" ? "back" : "front"))}
-                style={styles.closeBtn}
-              >
-                <TixoIcon name="flip" size={17} color="#fff" />
-              </TouchableOpacity>
-            ) : null}
-            <View style={styles.liveCountPill}>
-              <View style={styles.redDot} />
-              <Text style={styles.liveCountText}>LIVE • {activeStream.viewer_count || 1}</Text>
-            </View>
-            <TouchableOpacity onPress={leaveStream} style={styles.closeBtn}>
-              <TixoIcon name="close" size={18} color="#fff" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Live Comments Overlay (Each Commenter Has Follow Button) */}
-        <View style={styles.commentsBox}>
-          <FlatList
-            data={comments}
-            keyExtractor={(item) => item.id}
-            showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => {
-              const isMe = me?.id && item.user_id === me.id;
-              return (
-                <View style={styles.commentRow}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <Text style={styles.commentUser}>@{item.username}</Text>
-                      <BlueTickBadge visible={!!item.verification_tier && item.verification_tier !== "none"} tier={item.verification_tier} />
-                    </View>
-                    <Text style={styles.commentText}>{item.text}</Text>
-                  </View>
-                  {!isMe ? (
-                    <TouchableOpacity
-                      onPress={() => handleFollowCommenter(item.user_id)}
-                      style={[styles.commentFollowBtn, item.is_following && styles.followingBtn]}
-                    >
-                      <Text style={styles.commentFollowText}>
-                        {item.is_following ? "Following" : "+ Follow"}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              );
-            }}
-          />
-        </View>
-
-        {/* Bottom Bar: Comment Input + Send + Coin Gift / End */}
-        <View style={styles.bottomBar}>
-          <TextInput
-            value={commentText}
-            onChangeText={setCommentText}
-            placeholder="Say something nice..."
-            placeholderTextColor="#94A3B8"
-            style={styles.commentInput}
-            onSubmitEditing={sendLiveComment}
-            returnKeyType="send"
-          />
-          <TouchableOpacity onPress={sendLiveComment} style={styles.sendBtn} disabled={sendingComment}>
-            <TixoIcon name="send" size={18} color="#fff" />
-          </TouchableOpacity>
-          {!isSelfHost ? (
-            <TouchableOpacity onPress={() => setGiftOpen(true)} style={styles.giftBtn}>
-              <Text style={styles.giftBtnText}>🪙 Gift</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity onPress={leaveStream} style={[styles.giftBtn, { backgroundColor: "#EF4444" }]}>
-              <Text style={styles.giftBtnText}>End</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Coin Gift Modal */}
-        <Modal visible={giftOpen} transparent animationType="slide" onRequestClose={() => setGiftOpen(false)}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.giftSheet, { backgroundColor: theme.card }]}>
-              <View style={styles.giftHeader}>
-                <Text style={[styles.giftTitle, { color: theme.text }]}>
-                  🪙 Send Gift to @{host.username}
-                </Text>
-                <TouchableOpacity onPress={() => setGiftOpen(false)}>
-                  <TixoIcon name="close" size={20} color={theme.subtext} />
-                </TouchableOpacity>
-              </View>
-              <Text style={{ color: theme.subtext, fontSize: 12, marginBottom: 14 }}>
-                1 Coin = ₹1 • Gifted coins creator ke withdrawable balance me add honge.
-              </Text>
-              <View style={styles.giftGrid}>
-                {GIFT_AMOUNTS.map((amt) => (
-                  <TouchableOpacity
-                    key={amt}
-                    disabled={sendingGift}
-                    onPress={() => sendGift(amt)}
-                    style={[styles.giftOption, { borderColor: theme.accent }]}
-                  >
-                    <Text style={{ fontSize: 22 }}>🪙</Text>
-                    <Text style={[styles.giftAmt, { color: theme.text }]}>{amt} Coins</Text>
-                    <Text style={{ color: theme.subtext, fontSize: 11 }}>₹{amt}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          </View>
-        </Modal>
-      </KeyboardAvoidingView>
-    );
-  }
-
-  // ================= LIVE LOBBY VIEW =================
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]}>
-      <View style={styles.lobbyHeader}>
-        <TouchableOpacity onPress={() => nav.goBack()} style={styles.backIconBtn}>
-          <TixoIcon name="back" size={22} color={theme.text} />
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      <View style={styles.headerRow}>
+        <Text style={[styles.header, { color: theme.text }]}>Live Streams</Text>
+        <TouchableOpacity onPress={openRanking} style={[styles.rankBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <TixoIcon name="crown" size={16} color="#F59E0B" />
+          <Text style={{ color: theme.text, fontWeight: "700", fontSize: 12 }}>LIVE Ranking</Text>
         </TouchableOpacity>
-        <Text style={[styles.header, { color: theme.text }]}>Tixo Live</Text>
       </View>
 
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.primary }]}>
+      <View style={[styles.goLiveBox, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <TextInput
           value={title}
           onChangeText={setTitle}
-          placeholder="Live Stream Title..."
+          placeholder="Stream title (e.g. Q&A + PK Battle)"
           placeholderTextColor={theme.subtext}
-          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+          style={[styles.input, { color: theme.text }]}
         />
-        <TouchableOpacity
-          onPress={goLive}
-          style={[styles.btn, { backgroundColor: "#EF4444", flexDirection: "row", justifyContent: "center", gap: 8 }]}
-        >
-          <TixoIcon name="live" size={18} color="#fff" />
-          <Text style={{ color: "#fff", fontWeight: "800" }}>Go Live Now</Text>
+        <TouchableOpacity onPress={goLive} style={[styles.liveBtn, { backgroundColor: theme.primary }]}>
+          <Text style={{ color: "#fff", fontWeight: "700" }}>Go Live</Text>
         </TouchableOpacity>
       </View>
 
-      {streams.map((s) => (
-        <TouchableOpacity
-          key={s.id}
-          onPress={() => enterStream(s, false)}
-          style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Text style={{ color: theme.text, fontWeight: "700" }}>@{s.host?.username}</Text>
-              <BlueTickBadge visible={s.host?.is_verified_blue_tick} tier={s.host?.verification_tier} />
+      <FlatList
+        data={streams}
+        keyExtractor={(item) => String(item.id)}
+        ListEmptyComponent={<Text style={{ color: theme.subtext, marginTop: 20 }}>No live streams right now. Tap "Go Live" to start!</Text>}
+        renderItem={({ item }) => (
+          <TouchableOpacity onPress={() => joinRoom(item)} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View style={styles.livePill}>
+                  <Text style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}>LIVE</Text>
+                </View>
+                {item.pk_active && (
+                  <View style={[styles.livePill, { backgroundColor: "#7C3AED" }]}>
+                    <Text style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}>PK</Text>
+                  </View>
+                )}
+                <Text style={{ color: theme.text, fontWeight: "700" }}>@{item.host?.username}</Text>
+                <BlueTickBadge visible={item.host?.is_verified_blue_tick} tier={item.host?.verification_tier} />
+              </View>
+              <Text style={{ color: theme.subtext, fontSize: 12 }}>{item.viewer_count} watching</Text>
             </View>
-            <View style={styles.liveCountPill}>
-              <View style={styles.redDot} />
-              <Text style={styles.liveCountText}>LIVE • {s.viewer_count || 1}</Text>
+            <Text style={{ color: theme.text, marginTop: 6, fontWeight: "600" }}>{item.title}</Text>
+            <Text style={{ color: "#F59E0B", fontSize: 12, marginTop: 4, fontWeight: "700" }}>
+              🪙 {item.total_coins_received} Coins earned
+            </Text>
+          </TouchableOpacity>
+        )}
+      />
+
+      {/* Full-Screen Live Room Modal */}
+      <Modal visible={!!activeRoom} animationType="slide" onRequestClose={endLive}>
+        {activeRoom && (
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.roomContainer}>
+            {isHost && device && hasPermission ? (
+              <Camera style={StyleSheet.absoluteFillObject} device={device} isActive={!!activeRoom} video audio={false} />
+            ) : (
+              <View style={styles.stageBackdrop}>
+                <View style={styles.hostAvatarBig}>
+                  {activeRoom.host?.avatar || activeRoom.host?.avatar_url ? (
+                    <Image source={{ uri: activeRoom.host.avatar || activeRoom.host.avatar_url }} style={{ width: 92, height: 92, borderRadius: 46 }} />
+                  ) : (
+                    <Text style={{ color: "#fff", fontSize: 38, fontWeight: "800" }}>
+                      {(activeRoom.host?.username || "T")[0].toUpperCase()}
+                    </Text>
+                  )}
+                </View>
+                <Text style={{ color: "#fff", fontSize: 20, fontWeight: "800", marginTop: 12 }}>
+                  @{activeRoom.host?.username} is LIVE
+                </Text>
+                <Text style={{ color: "#E4E4E7", marginTop: 4 }}>{activeRoom.title}</Text>
+              </View>
+            )}
+            {activeFilterObj.tint !== "transparent" && (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { backgroundColor: activeFilterObj.tint }]} />
+            )}
+
+            {/* Top Bar */}
+            <View style={styles.roomTop}>
+              <View style={styles.hostBadge}>
+                <View style={styles.liveDot} />
+                <Text style={{ color: "#fff", fontWeight: "800" }}>@{activeRoom.host?.username}</Text>
+                <BlueTickBadge visible={activeRoom.host?.is_verified_blue_tick} tier={activeRoom.host?.verification_tier} size={13} />
+                {!isHost && activeRoom.host?.id !== me?.id && (
+                  <TouchableOpacity
+                    onPress={() => followUser(activeRoom.host.id)}
+                    style={{ marginLeft: 8, backgroundColor: activeRoom.host?.is_following ? "#334155" : "#EC4899", paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10 }}
+                  >
+                    <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>
+                      {activeRoom.host?.is_following ? "Following" : "+ Follow"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View style={styles.countChip}>
+                  <Text style={{ color: "#F59E0B", fontWeight: "800", fontSize: 11 }}>🪙 {activeRoom.total_coins_received || 0}</Text>
+                </View>
+                <View style={styles.countChip}>
+                  <Text style={{ color: "#fff", fontWeight: "700", fontSize: 11 }}>{activeRoom.viewer_count || 1}</Text>
+                </View>
+                {isHost && (
+                  <TouchableOpacity onPress={() => setCameraPosition((p) => (p === "front" ? "back" : "front"))} style={styles.iconPillBtn}>
+                    <TixoIcon name="flip" size={16} color="#fff" />
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={endLive} style={[styles.closeRoomBtn, isHost && { backgroundColor: "#EF4444" }]}>
+                  <Text style={{ color: "#fff", fontWeight: "800", fontSize: 11 }}>{isHost ? "End" : "X"}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* PK Battle Split Bar */}
+            {activeRoom.pk_active && (
+              <View style={styles.pkBox}>
+                <View style={styles.pkNamesRow}>
+                  <Text style={{ color: "#F472B6", fontWeight: "800", fontSize: 12 }}>
+                    @{activeRoom.host?.username}: {activeRoom.pk_host_score || 0} 🪙
+                  </Text>
+                  <Text style={{ color: "#fff", fontWeight: "900", fontSize: 12 }}>VS (PK)</Text>
+                  <Text style={{ color: "#60A5FA", fontWeight: "800", fontSize: 12 }}>
+                    @{activeRoom.pk_opponent_name || "Challenger"}: {activeRoom.pk_opponent_score || 0} 🪙
+                  </Text>
+                </View>
+                <View style={styles.pkBarTrack}>
+                  <View style={{ width: `${pkHostPct}%`, backgroundColor: "#EC4899", height: 8 }} />
+                  <View style={{ flex: 1, backgroundColor: "#3B82F6", height: 8 }} />
+                </View>
+              </View>
+            )}
+
+            {/* Multi-Guest Slots (up to 5 guests + host = 6) */}
+            {(activeRoom.guests || []).length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.guestRail} contentContainerStyle={{ gap: 8 }}>
+                {(activeRoom.guests || []).map((g: any) => (
+                  <TouchableOpacity
+                    key={g.id}
+                    onPress={() => isHost && handleGuestAction("toggle_mute", g.id)}
+                    onLongPress={() => isHost && handleGuestAction("remove", g.id)}
+                    style={styles.guestCard}
+                  >
+                    <Text style={{ color: "#fff", fontWeight: "800", fontSize: 11 }}>@{g.username}</Text>
+                    <Text style={{ color: g.is_muted ? "#FCA5A5" : "#86EFAC", fontSize: 10 }}>
+                      {g.is_muted ? "Muted" : "Live Mic"}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+
+            {/* Host / Viewer Quick Action Tools */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.toolsStrip} contentContainerStyle={{ gap: 8 }}>
+              {isHost && (
+                <>
+                  <TouchableOpacity onPress={() => (activeRoom.pk_active ? handlePKAction("end") : setPkModal(true))} style={styles.toolChip}>
+                    <TixoIcon name="award" size={14} color="#FDE047" />
+                    <Text style={styles.toolChipText}>{activeRoom.pk_active ? "End PK" : "PK Battle"}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => setBeautyModal(true)} style={styles.toolChip}>
+                    <TixoIcon name="sparkles" size={14} color="#F472B6" />
+                    <Text style={styles.toolChipText}>Beauty ({activeFilterObj.label})</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              {!isHost && (
+                <TouchableOpacity
+                  onPress={() => {
+                    const amGuest = (activeRoom.guests || []).some((g: any) => g.id === me?.id);
+                    handleGuestAction(amGuest ? "leave" : "join");
+                  }}
+                  style={styles.toolChip}
+                >
+                  <TixoIcon name="users" size={14} color="#38BDF8" />
+                  <Text style={styles.toolChipText}>
+                    {(activeRoom.guests || []).some((g: any) => g.id === me?.id) ? "Leave Stage" : "Join Multi-Guest"}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={openRanking} style={styles.toolChip}>
+                <TixoIcon name="crown" size={14} color="#F59E0B" />
+                <Text style={styles.toolChipText}>Ranking</Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            {/* Comments Feed (Tap comment for Host/Mod Chat Control) */}
+            <View style={styles.commentsArea}>
+              <FlatList
+                data={comments}
+                keyExtractor={(c) => String(c.id)}
+                renderItem={({ item }) => (
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => canModerate && setSelectedComment(item)}
+                    style={styles.commentRow}
+                  >
+                    {item.is_moderator && (
+                      <View style={{ backgroundColor: "#2563EB", paddingHorizontal: 5, paddingVertical: 1, borderRadius: 6, marginRight: 5 }}>
+                        <Text style={{ color: "#fff", fontSize: 9, fontWeight: "800" }}>MOD</Text>
+                      </View>
+                    )}
+                    <Text style={{ color: "#F472B6", fontWeight: "800", fontSize: 12.5 }}>@{item.username}</Text>
+                    <Text style={{ color: "#fff", fontSize: 12.5, flex: 1, marginLeft: 6 }}>{item.text}</Text>
+                    {me?.id !== item.user_id && !item.is_following && (
+                      <TouchableOpacity onPress={() => followUser(item.user_id)} style={styles.inlineFollow}>
+                        <Text style={{ color: "#fff", fontSize: 10, fontWeight: "700" }}>Follow</Text>
+                      </TouchableOpacity>
+                    )}
+                  </TouchableOpacity>
+                )}
+              />
+            </View>
+
+            {/* Bottom Input & Virtual Gift */}
+            <View style={styles.roomBottom}>
+              <TextInput
+                value={commentText}
+                onChangeText={setCommentText}
+                placeholder="Say something nice..."
+                placeholderTextColor="#94a3b8"
+                style={styles.commentInput}
+              />
+              <TouchableOpacity onPress={sendComment} style={[styles.sendBtn, { backgroundColor: "#EC4899" }]}>
+                <TixoIcon name="send" size={18} color="#fff" />
+              </TouchableOpacity>
+              {!isHost && (
+                <TouchableOpacity onPress={() => setGiftModal(true)} style={styles.giftBtn}>
+                  <Text style={{ fontSize: 18 }}>🪙</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        )}
+      </Modal>
+
+      {/* Virtual Gifts Modal (Rose, Heart, Fire, Diamond, Crown, Rocket) */}
+      <Modal visible={giftModal} transparent animationType="fade" onRequestClose={() => setGiftModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Send Virtual Gift (🪙)</Text>
+            {activeRoom?.pk_active && (
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+                <TouchableOpacity
+                  onPress={() => setGiftSide("host")}
+                  style={[styles.sideBtn, { backgroundColor: giftSide === "host" ? "#EC4899" : theme.bg }]}
+                >
+                  <Text style={{ color: giftSide === "host" ? "#fff" : theme.text, fontWeight: "700", fontSize: 12 }}>
+                    For @{activeRoom.host?.username}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setGiftSide("opponent")}
+                  style={[styles.sideBtn, { backgroundColor: giftSide === "opponent" ? "#3B82F6" : theme.bg }]}
+                >
+                  <Text style={{ color: giftSide === "opponent" ? "#fff" : theme.text, fontWeight: "700", fontSize: 12 }}>
+                    For @{activeRoom.pk_opponent_name || "Challenger"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {VIRTUAL_GIFTS.map((g) => (
+                <TouchableOpacity
+                  key={g.key}
+                  onPress={() => sendVirtualGift(g.key)}
+                  style={[styles.giftOption, { backgroundColor: theme.bg, borderColor: theme.border }]}
+                >
+                  <Text style={{ color: theme.text, fontWeight: "800", fontSize: 13 }}>{g.name}</Text>
+                  <Text style={{ color: "#F59E0B", fontWeight: "800", fontSize: 12, marginTop: 2 }}>🪙 {g.coins}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity onPress={() => setGiftModal(false)} style={{ marginTop: 14, alignItems: "center" }}>
+              <Text style={{ color: theme.subtext, fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* PK Battle Modal */}
+      <Modal visible={pkModal} transparent animationType="fade" onRequestClose={() => setPkModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Start PK Battle</Text>
+            <TextInput
+              value={pkOpponentInput}
+              onChangeText={setPkOpponentInput}
+              placeholder="Opponent @username (optional)"
+              placeholderTextColor={theme.subtext}
+              style={[styles.pkInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.bg }]}
+            />
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+              <TouchableOpacity onPress={() => setPkModal(false)} style={[styles.sideBtn, { backgroundColor: theme.bg }]}>
+                <Text style={{ color: theme.text, fontWeight: "700" }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => handlePKAction("start")} style={[styles.sideBtn, { backgroundColor: "#7C3AED" }]}>
+                <Text style={{ color: "#fff", fontWeight: "800" }}>Start 3m PK</Text>
+              </TouchableOpacity>
             </View>
           </View>
-          <Text style={{ color: theme.subtext, marginVertical: 6 }}>{s.title}</Text>
-          <View style={[styles.btn, { backgroundColor: theme.primary, marginTop: 4 }]}>
-            <Text style={{ color: "#fff", fontWeight: "700" }}>Join Live Room</Text>
+        </View>
+      </Modal>
+
+      {/* Beauty Filters Modal */}
+      <Modal visible={beautyModal} transparent animationType="fade" onRequestClose={() => setBeautyModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>LIVE Beauty Filters</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {BEAUTY_FILTERS.map((f) => (
+                <TouchableOpacity
+                  key={f.key}
+                  onPress={() => applyBeautyFilter(f.key)}
+                  style={[styles.giftOption, { backgroundColor: selectedBeauty === f.key ? theme.primary : theme.bg, borderColor: theme.border }]}
+                >
+                  <Text style={{ color: selectedBeauty === f.key ? "#fff" : theme.text, fontWeight: "700" }}>{f.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </View>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Host / Moderator Chat Control Modal */}
+      <Modal visible={!!selectedComment} transparent animationType="fade" onRequestClose={() => setSelectedComment(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Moderate @{selectedComment?.username}</Text>
+            <TouchableOpacity onPress={() => handleModerate("delete_comment")} style={styles.modActionBtn}>
+              <Text style={{ color: "#EF4444", fontWeight: "700" }}>Delete Comment</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => handleModerate("mute")} style={styles.modActionBtn}>
+              <Text style={{ color: "#F59E0B", fontWeight: "700" }}>Mute User in Chat</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => handleModerate("block")} style={styles.modActionBtn}>
+              <Text style={{ color: "#EF4444", fontWeight: "700" }}>Block User from LIVE</Text>
+            </TouchableOpacity>
+            {isHost && (
+              <TouchableOpacity
+                onPress={() => handleModerate(selectedComment?.is_moderator ? "remove_mod" : "make_mod")}
+                style={styles.modActionBtn}
+              >
+                <Text style={{ color: "#3B82F6", fontWeight: "700" }}>
+                  {selectedComment?.is_moderator ? "Remove Moderator" : "Make LIVE Moderator"}
+                </Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={() => setSelectedComment(null)} style={{ marginTop: 10, alignItems: "center" }}>
+              <Text style={{ color: theme.subtext, fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* LIVE Ranking Modal */}
+      <Modal visible={rankingModal} transparent animationType="slide" onRequestClose={() => setRankingModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, maxHeight: "75%" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <Text style={[styles.modalTitle, { color: theme.text, marginBottom: 0 }]}>LIVE Creator Ranking</Text>
+              <TouchableOpacity onPress={() => setRankingModal(false)}>
+                <TixoIcon name="close" size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView>
+              {ranking.length === 0 ? (
+                <Text style={{ color: theme.subtext }}>No ranking data yet.</Text>
+              ) : (
+                ranking.map((r) => (
+                  <View key={r.user_id} style={[styles.rankRow, { borderBottomColor: theme.border }]}>
+                    <Text style={{ color: r.rank <= 3 ? "#F59E0B" : theme.subtext, fontWeight: "900", width: 28 }}>#{r.rank}</Text>
+                    <View style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+                      <Text style={{ color: theme.text, fontWeight: "700" }}>@{r.username}</Text>
+                      <BlueTickBadge tier={r.verification_tier} size={13} />
+                    </View>
+                    <Text style={{ color: "#F59E0B", fontWeight: "800" }}>🪙 {r.total_coins}</Text>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 16 },
-  lobbyHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 14 },
-  backIconBtn: { padding: 4 },
+  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
   header: { fontSize: 22, fontWeight: "800" },
-  card: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
-  input: { borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10 },
-  btn: { padding: 12, borderRadius: 10, alignItems: "center" },
-
+  rankBtn: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
+  goLiveBox: { flexDirection: "row", borderWidth: 1, borderRadius: 12, padding: 6, marginBottom: 14, alignItems: "center" },
+  input: { flex: 1, paddingHorizontal: 10 },
+  liveBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
+  card: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 10 },
+  livePill: { backgroundColor: "#EF4444", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
   roomContainer: { flex: 1, backgroundColor: "#09090B" },
-  stage: { ...StyleSheet.absoluteFillObject, justifyContent: "center", alignItems: "center" },
-  stageBgImage: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
-  stageOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(9,9,11,0.55)" },
-  centerHostPreview: { alignItems: "center", paddingHorizontal: 24, marginBottom: 90 },
-  hostBigAvatar: { width: 96, height: 96, borderRadius: 48, borderWidth: 3, borderColor: "#EC4899" },
-  hostAvatarFallback: { backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" },
-  stageTitle: { color: "#fff", fontSize: 18, fontWeight: "800", marginTop: 12, textAlign: "center" },
-  stageSub: { color: "#CBD5E1", fontSize: 13, marginTop: 4 },
-
-  roomTopBar: {
-    position: "absolute",
-    top: 16,
-    left: 12,
-    right: 12,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    zIndex: 10,
-  },
-  hostPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 24,
-  },
-  hostSmallAvatar: { width: 32, height: 32, borderRadius: 16 },
-  hostName: { color: "#fff", fontWeight: "700", fontSize: 12 },
-  coinCountText: { color: "#FBBF24", fontSize: 11, fontWeight: "700" },
-  hostFollowBtn: {
-    backgroundColor: "#EC4899",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-  },
-  followingBtn: { backgroundColor: "rgba(255,255,255,0.2)" },
-  hostFollowText: { color: "#fff", fontSize: 11, fontWeight: "800" },
-
-  liveCountPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(239,68,68,0.9)",
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 14,
-  },
-  redDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#fff" },
-  liveCountText: { color: "#fff", fontSize: 11, fontWeight: "800" },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  commentsBox: {
-    position: "absolute",
-    bottom: 72,
-    left: 12,
-    right: 12,
-    maxHeight: 240,
-  },
-  commentRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.52)",
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 12,
-    marginBottom: 6,
-    gap: 8,
-  },
-  commentUser: { color: "#F472B6", fontWeight: "700", fontSize: 12 },
-  commentText: { color: "#fff", fontSize: 13, marginTop: 1 },
-  commentFollowBtn: {
-    backgroundColor: "#EC4899",
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  commentFollowText: { color: "#fff", fontSize: 11, fontWeight: "800" },
-
-  bottomBar: {
-    position: "absolute",
-    bottom: 14,
-    left: 12,
-    right: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  commentInput: {
-    flex: 1,
-    backgroundColor: "rgba(24,24,27,0.88)",
-    color: "#fff",
-    borderRadius: 22,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)",
-  },
-  sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "#EC4899",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  giftBtn: {
-    backgroundColor: "#F59E0B",
-    paddingHorizontal: 14,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  giftBtnText: { color: "#fff", fontWeight: "800", fontSize: 13 },
-
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
-  giftSheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18 },
-  giftHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
-  giftTitle: { fontSize: 17, fontWeight: "800" },
-  giftGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  giftOption: {
-    width: "48%",
-    borderWidth: 1.5,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    gap: 4,
-  },
-  giftAmt: { fontSize: 15, fontWeight: "800" },
+  stageBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "#1E1B4B", alignItems: "center", justifyContent: "center", paddingBottom: 140 },
+  hostAvatarBig: { width: 96, height: 96, borderRadius: 48, backgroundColor: "#EC4899", alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: "#fff" },
+  roomTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingTop: 44, paddingHorizontal: 14 },
+  hostBadge: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, maxWidth: "60%" },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#EF4444", marginRight: 6 },
+  countChip: { backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 14 },
+  iconPillBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" },
+  closeRoomBtn: { height: 30, paddingHorizontal: 10, borderRadius: 15, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" },
+  pkBox: { marginHorizontal: 14, marginTop: 10, backgroundColor: "rgba(0,0,0,0.6)", padding: 10, borderRadius: 12 },
+  pkNamesRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6 },
+  pkBarTrack: { flexDirection: "row", borderRadius: 6, overflow: "hidden" },
+  guestRail: { position: "absolute", top: 150, left: 14, right: 14, maxHeight: 54 },
+  guestCard: { backgroundColor: "rgba(0,0,0,0.65)", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: "#38BDF8" },
+  toolsStrip: { position: "absolute", bottom: 268, left: 14, right: 14, maxHeight: 40 },
+  toolChip: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
+  toolChipText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  commentsArea: { position: "absolute", left: 12, right: 12, bottom: 72, height: 188 },
+  commentRow: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(0,0,0,0.48)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, marginBottom: 6 },
+  inlineFollow: { backgroundColor: "#EC4899", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, marginLeft: 6 },
+  roomBottom: { position: "absolute", bottom: 14, left: 12, right: 12, flexDirection: "row", alignItems: "center", gap: 8 },
+  commentInput: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.2)" },
+  sendBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  giftBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: "rgba(245,158,11,0.3)", borderWidth: 1, borderColor: "#F59E0B", alignItems: "center", justifyContent: "center" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "center", padding: 20 },
+  modalCard: { borderRadius: 18, padding: 18 },
+  modalTitle: { fontSize: 17, fontWeight: "800", marginBottom: 12 },
+  giftOption: { width: "30%", borderWidth: 1, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
+  sideBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center" },
+  pkInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  modActionBtn: { paddingVertical: 11, borderBottomWidth: 0.5, borderBottomColor: "rgba(148,163,184,0.25)" },
+  rankRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderBottomWidth: 0.5 },
 });

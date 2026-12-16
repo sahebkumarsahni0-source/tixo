@@ -132,7 +132,8 @@ export const api = {
   deleteVideo: (videoId: string) => apiClient.delete(`/videos/${videoId}/`),
   shareVideo: (videoId: string) => apiClient.post(`/videos/${videoId}/share/`),
   getComments: (videoId: string) => apiClient.get(`/videos/${videoId}/comments/`),
-  addComment: (videoId: string, text: string) => apiClient.post(`/videos/${videoId}/comments/`, { text }),
+  addComment: (videoId: string, text: string, parent?: string) => apiClient.post(`/videos/${videoId}/comments/`, { text, parent }),
+  toggleCommentLike: (commentId: string) => apiClient.post(`/videos/comments/${commentId}/like/`),
   reportContent: (payload: { target_type: string; target_id: string; reason: string }) =>
     apiClient.post("/videos/reports/", payload),
 
@@ -159,14 +160,49 @@ export const api = {
   getOrCreateDM: (userId: string) => apiClient.post(`/messaging/dm/${userId}/`),
   searchMessageUsers: (q = "") => apiClient.get(`/messaging/users/?q=${encodeURIComponent(q)}`),
   getRoomMessages: (roomId: string) => apiClient.get(`/messaging/rooms/${roomId}/messages/`),
-  sendMessage: (roomId: string, text: string) => apiClient.post(`/messaging/rooms/${roomId}/messages/`, { text }),
+  sendMessage: (roomId: string, text: string, msg_type = "text", payload?: Record<string, any>) =>
+    apiClient.post(`/messaging/rooms/${roomId}/messages/`, { text, msg_type, payload }),
+  togglePinRoom: (roomId: string) => apiClient.post(`/messaging/rooms/${roomId}/pin/`),
+  setRoomWallpaper: (roomId: string, wallpaper: string) =>
+    apiClient.post(`/messaging/rooms/${roomId}/wallpaper/`, { wallpaper }),
+  setRoomDisappearing: (roomId: string, disappear_seconds: number) =>
+    apiClient.post(`/messaging/rooms/${roomId}/disappearing/`, { disappear_seconds }),
+  setRoomTyping: (roomId: string, is_typing: boolean) =>
+    apiClient.post(`/messaging/rooms/${roomId}/typing/`, { is_typing }),
+  handleRoomRequest: (roomId: string, action: "accept" | "decline") =>
+    apiClient.post(`/messaging/rooms/${roomId}/request-action/`, { action }),
+  roomVoiceCall: (roomId: string, action: "start" | "join" | "leave" | "end") =>
+    apiClient.post(`/messaging/rooms/${roomId}/call/`, { action }),
+  sendChatGift: (roomId: string, coins: number, gift_name: string) =>
+    apiClient.post(`/messaging/rooms/${roomId}/gift/`, { coins, gift_name }),
+  reactToMessage: (msgId: string, reaction: string) =>
+    apiClient.post(`/messaging/messages/${msgId}/react/`, { reaction }),
   getNotifications: () => apiClient.get("/messaging/notifications/"),
   markNotificationsRead: () => apiClient.post("/messaging/notifications/read-all/"),
 
   getActiveLiveStreams: () => apiClient.get("/livestream/active/"),
-  startLiveStream: (title: string) => apiClient.post("/livestream/start/", { title }),
+  getLiveRanking: () => apiClient.get("/livestream/ranking/"),
+  startLiveStream: (title: string, beauty_filter = "natural") =>
+    apiClient.post("/livestream/start/", { title, beauty_filter }),
   endLiveStream: (streamId: string) => apiClient.post(`/livestream/${streamId}/end/`),
   joinLiveStream: (streamId: string) => apiClient.post(`/livestream/${streamId}/join/`),
   getLiveComments: (streamId: string) => apiClient.get(`/livestream/${streamId}/comments/`),
   addLiveComment: (streamId: string, text: string) => apiClient.post(`/livestream/${streamId}/comments/`, { text }),
+  toggleLivePK: (streamId: string, action: "start" | "end", opponent_username = "") =>
+    apiClient.post(`/livestream/${streamId}/pk/`, { action, opponent_username }),
+  manageLiveGuest: (streamId: string, action: "join" | "leave" | "remove" | "toggle_mute", user_id?: string) =>
+    apiClient.post(`/livestream/${streamId}/guests/`, { action, user_id }),
+  sendLiveVirtualGift: (streamId: string, gift_key: string, side: "host" | "opponent" = "host") =>
+    apiClient.post(`/livestream/${streamId}/gift/`, { gift_key, side }),
+  moderateLive: (streamId: string, action: string, payload: { comment_id?: string; user_id?: string }) =>
+    apiClient.post(`/livestream/${streamId}/moderate/`, { action, ...payload }),
+  setLiveBeautyFilter: (streamId: string, beauty_filter: string) =>
+    apiClient.post(`/livestream/${streamId}/filter/`, { beauty_filter }),
+
+  toggleBlockUser: (userId: string, reason = "") =>
+    apiClient.post(`/accounts/users/${userId}/block/`, { reason }),
+  getBlockedUsers: () => apiClient.get("/accounts/blocked/"),
+  askSupportAI: (message: string) => apiClient.post("/accounts/support-ai/", { message }),
+  pingVideoView: (videoId: string, location = "") =>
+    apiClient.post(`/videos/${videoId}/view/`, { location }),
 };

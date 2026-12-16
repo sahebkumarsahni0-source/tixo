@@ -4,6 +4,7 @@ from .views import (
     MusicListView,
     MusicSearchView,
     ReportCreateView,
+    ToggleCommentLikeView,
     ToggleSaveMusicView,
     ToggleVideoLikeView,
     ToggleVideoRepostView,
@@ -14,6 +15,7 @@ from .views import (
     VideoFeedView,
     VideoShareView,
     VideoUploadView,
+    VideoViewPingView,
 )
 
 urlpatterns = [
@@ -30,5 +32,7 @@ urlpatterns = [
     path("<uuid:pk>/save/", ToggleVideoSaveView.as_view(), name="video-save"),
     path("<uuid:pk>/repost/", ToggleVideoRepostView.as_view(), name="video-repost"),
     path("<uuid:pk>/share/", VideoShareView.as_view(), name="video-share"),
+    path("<uuid:pk>/view/", VideoViewPingView.as_view(), name="video-view-ping"),
     path("<uuid:pk>/comments/", VideoCommentListCreateView.as_view(), name="video-comments"),
+    path("comments/<uuid:comment_id>/like/", ToggleCommentLikeView.as_view(), name="video-comment-like"),
 ]

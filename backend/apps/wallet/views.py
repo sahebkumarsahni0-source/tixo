@@ -86,6 +86,12 @@ class PurchaseCoinsView(APIView):
     """
     @transaction.atomic
     def post(self, request):
+        key_id, key_secret = _get_razorpay_credentials()
+        if key_id and key_secret and not settings.DEBUG:
+            return Response(
+                {"detail": "Direct coin purchase is disabled. Please complete payment via Razorpay checkout."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         package_id = request.data.get("package_id")
         custom_coins = request.data.get("coins")
         payment_ref = request.data.get("payment_gateway_ref", "UPI_DEMO_VERIFIED")
@@ -493,6 +499,11 @@ class WithdrawalListCreateView(generics.ListCreateAPIView):
 
 class CreatorAnalyticsView(APIView):
     def get(self, request):
+        from datetime import timedelta
+        from django.db.models import Count
+        from django.utils import timezone
+        from apps.videos.models import VideoView
+
         videos = Video.objects.filter(creator=request.user)
         agg = videos.aggregate(
             total_views=Sum("views_count"),
@@ -501,13 +512,57 @@ class CreatorAnalyticsView(APIView):
             total_shares=Sum("shares_count"),
         )
         wallet, _ = Wallet.objects.get_or_create(user=request.user)
+
+        today = timezone.now().date()
+        daily_views = []
+        daily_income = []
+        for offset in range(6, -1, -1):
+            d = today - timedelta(days=offset)
+            day_label = d.strftime("%d %b")
+            v_cnt = VideoView.objects.filter(video__creator=request.user, created_at__date=d).count()
+            inc = (
+                CoinTransaction.objects.filter(
+                    wallet=wallet, tx_type="gift_received", status="completed", created_at__date=d
+                ).aggregate(total=Sum("coins"))["total"]
+                or 0
+            )
+            daily_views.append({"label": day_label, "value": v_cnt})
+            daily_income.append({"label": day_label, "value": int(inc)})
+
+        loc_qs = (
+            VideoView.objects.filter(video__creator=request.user)
+            .exclude(location="")
+            .values("location")
+            .annotate(count=Count("id"))
+            .order_by("-count")[:6]
+        )
+        viewer_locations = [{"location": row["location"], "views": row["count"]} for row in loc_qs]
+        if not viewer_locations and request.user.last_location:
+            viewer_locations = [{"location": request.user.last_location, "views": agg["total_views"] or 0}]
+
+        top_videos = [
+            {
+                "id": str(v.id),
+                "caption": v.caption[:40] or "Reel",
+                "views": v.views_count,
+                "likes": v.likes_count,
+                "shares": v.shares_count,
+            }
+            for v in videos.order_by("-views_count")[:5]
+        ]
+
         return Response({
             "videos_count": videos.count(),
             "followers_count": request.user.followers_count,
+            "verification_tier": request.user.verification_tier,
             "is_verified_blue_tick": request.user.is_verified_blue_tick,
             "total_views": agg["total_views"] or 0,
             "total_likes": agg["total_likes"] or 0,
             "total_comments": agg["total_comments"] or 0,
             "total_shares": agg["total_shares"] or 0,
             "wallet": WalletSerializer(wallet).data,
+            "daily_views": daily_views,
+            "daily_income": daily_income,
+            "viewer_locations": viewer_locations,
+            "top_videos": top_videos,
         })

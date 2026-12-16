@@ -39,6 +39,51 @@ export const ProfileScreen: React.FC = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [referOpen, setReferOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsData, setInsightsData] = useState<any>(null);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportQuery, setSupportQuery] = useState("");
+  const [supportMsgs, setSupportMsgs] = useState<{ from: "ai" | "user"; text: string }[]>([
+    { from: "ai", text: "Namaste! Main Tixo AI Support hoon. App ke kisi bhi feature ke baare me puchhein — Reels, Live, PK Battle, Coins, Razorpay, Ticks, Chat ya Insights!" },
+  ]);
+  const [supportSuggestions, setSupportSuggestions] = useState<string[]>([
+    "5K Yellow aur 50K Blue Tick kaise milega?",
+    "LIVE PK Battle aur Multi-Guest kaise chalayein?",
+    "Coins kaise kharidein aur withdraw karein?",
+  ]);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  const openInsights = async () => {
+    setMenuOpen(false);
+    setInsightsOpen(true);
+    try {
+      const res = await api.getCreatorAnalytics();
+      setInsightsData(res.data);
+    } catch {}
+  };
+
+  const sendSupportQuestion = async (qText?: string) => {
+    const q = (qText ?? supportQuery).trim();
+    if (!q) return;
+    setSupportMsgs((prev) => [...prev, { from: "user", text: q }]);
+    if (!qText) setSupportQuery("");
+    try {
+      const res = await api.askSupportAI(q);
+      setSupportMsgs((prev) => [...prev, { from: "ai", text: res.data.reply }]);
+      if (res.data.suggestions) setSupportSuggestions(res.data.suggestions);
+    } catch {
+      setSupportMsgs((prev) => [...prev, { from: "ai", text: "Network issue — kripya dubara try karein." }]);
+    }
+  };
+
+  const updateChatPrivacy = async (val: string) => {
+    try {
+      const res = await api.updateMe({ allow_messages_from: val });
+      setMe(res.data);
+      setPrivacyOpen(false);
+      Alert.alert("Saved", `Chat messages allowed from: ${val}`);
+    } catch {}
+  };
   const [followModalType, setFollowModalType] = useState<"followers" | "following" | null>(null);
   const [followList, setFollowList] = useState<any[]>([]);
   const [followLoading, setFollowLoading] = useState(false);
@@ -417,6 +462,36 @@ export const ProfileScreen: React.FC = () => {
             </TouchableOpacity>
 
             <TouchableOpacity
+              onPress={openInsights}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="bar-chart" size={20} color={theme.primary} />
+              <Text style={[styles.menuText, { color: theme.text }]}>Creator Insights & Charts</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setSupportOpen(true);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="headphones" size={20} color="#3B82F6" />
+              <Text style={[styles.menuText, { color: theme.text }]}>Tixo AI Support (Help)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                setPrivacyOpen(true);
+              }}
+              style={[styles.menuRow, { borderBottomColor: theme.border }]}
+            >
+              <TixoIcon name="lock" size={20} color="#10B981" />
+              <Text style={[styles.menuText, { color: theme.text }]}>Chat Privacy Control</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
               onPress={() => {
                 setMenuOpen(false);
                 setReferOpen(true);
@@ -619,6 +694,161 @@ export const ProfileScreen: React.FC = () => {
                 )}
               </ScrollView>
             )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Creator Insights & Analytics Charts Modal (in ☰ Menu) */}
+      <Modal visible={insightsOpen} transparent animationType="slide" onRequestClose={() => setInsightsOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { backgroundColor: theme.card, maxHeight: "86%" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Creator Insights & Charts</Text>
+              <TouchableOpacity onPress={() => setInsightsOpen(false)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                {[
+                  { label: "Total Views", val: insightsData?.total_views ?? 0 },
+                  { label: "Followers", val: insightsData?.followers_count ?? me?.followers_count ?? 0 },
+                  { label: "Total Likes", val: insightsData?.total_likes ?? 0 },
+                  { label: "Earned Income", val: `🪙 ${insightsData?.wallet?.total_earned_coins ?? 0}` },
+                ].map((k) => (
+                  <View key={k.label} style={{ width: "48%", backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12 }}>
+                    <Text style={{ color: theme.subtext, fontSize: 11, fontWeight: "700" }}>{k.label}</Text>
+                    <Text style={{ color: theme.text, fontSize: 18, fontWeight: "900", marginTop: 4 }}>{k.val}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <Text style={{ color: theme.text, fontWeight: "800", fontSize: 14, marginBottom: 8 }}>7-Day Views Chart</Text>
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", height: 110, backgroundColor: theme.bg, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.border, marginBottom: 14 }}>
+                {(() => {
+                  const arr = insightsData?.daily_views || [];
+                  const maxV = Math.max(1, ...arr.map((x: any) => x.value || 0));
+                  return arr.map((d: any) => (
+                    <View key={d.label} style={{ alignItems: "center", flex: 1 }}>
+                      <Text style={{ color: theme.subtext, fontSize: 9, marginBottom: 2 }}>{d.value}</Text>
+                      <View style={{ width: 14, height: Math.max(6, Math.round((d.value / maxV) * 62)), backgroundColor: theme.primary, borderRadius: 4 }} />
+                      <Text style={{ color: theme.subtext, fontSize: 9, marginTop: 4 }}>{d.label.split(" ")[0]}</Text>
+                    </View>
+                  ));
+                })()}
+              </View>
+
+              <Text style={{ color: theme.text, fontWeight: "800", fontSize: 14, marginBottom: 8 }}>7-Day Income Chart (🪙)</Text>
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", height: 110, backgroundColor: theme.bg, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.border, marginBottom: 14 }}>
+                {(() => {
+                  const arr = insightsData?.daily_income || [];
+                  const maxI = Math.max(1, ...arr.map((x: any) => x.value || 0));
+                  return arr.map((d: any) => (
+                    <View key={d.label} style={{ alignItems: "center", flex: 1 }}>
+                      <Text style={{ color: "#F59E0B", fontSize: 9, marginBottom: 2 }}>{d.value}</Text>
+                      <View style={{ width: 14, height: Math.max(6, Math.round((d.value / maxI) * 62)), backgroundColor: "#F59E0B", borderRadius: 4 }} />
+                      <Text style={{ color: theme.subtext, fontSize: 9, marginTop: 4 }}>{d.label.split(" ")[0]}</Text>
+                    </View>
+                  ));
+                })()}
+              </View>
+
+              <Text style={{ color: theme.text, fontWeight: "800", fontSize: 14, marginBottom: 8 }}>Audience Locations (Kahan se log dekh rahe hain)</Text>
+              <View style={{ backgroundColor: theme.bg, borderRadius: 12, borderWidth: 1, borderColor: theme.border, padding: 12, marginBottom: 12 }}>
+                {(insightsData?.viewer_locations || []).length === 0 ? (
+                  <Text style={{ color: theme.subtext, fontSize: 12 }}>Views aane par viewer locations yahan dikhengi.</Text>
+                ) : (
+                  (insightsData?.viewer_locations || []).map((loc: any) => (
+                    <View key={loc.location} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 }}>
+                      <Text style={{ color: theme.text, fontWeight: "600" }}>{loc.location}</Text>
+                      <Text style={{ color: theme.primary, fontWeight: "800" }}>{loc.views} views</Text>
+                    </View>
+                  ))
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Tixo AI Support Modal (in ☰ Menu) */}
+      <Modal visible={supportOpen} transparent animationType="slide" onRequestClose={() => setSupportOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { backgroundColor: theme.card, height: "82%" }]}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Tixo AI Support (24x7)</Text>
+              <TouchableOpacity onPress={() => setSupportOpen(false)}>
+                <TixoIcon name="close" size={22} color={theme.subtext} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ flex: 1, marginBottom: 10 }}>
+              {supportMsgs.map((m, idx) => (
+                <View
+                  key={idx}
+                  style={{
+                    alignSelf: m.from === "user" ? "flex-end" : "flex-start",
+                    backgroundColor: m.from === "user" ? theme.primary : theme.bg,
+                    borderWidth: m.from === "ai" ? 1 : 0,
+                    borderColor: theme.border,
+                    padding: 12,
+                    borderRadius: 14,
+                    marginBottom: 8,
+                    maxWidth: "85%",
+                  }}
+                >
+                  <Text style={{ color: m.from === "user" ? "#fff" : theme.text, fontSize: 13.5, lineHeight: 19 }}>{m.text}</Text>
+                </View>
+              ))}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {supportSuggestions.map((s) => (
+                  <TouchableOpacity
+                    key={s}
+                    onPress={() => sendSupportQuestion(s)}
+                    style={{ backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.primary, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 }}
+                  >
+                    <Text style={{ color: theme.primary, fontSize: 11, fontWeight: "700" }}>{s}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <TextInput
+                value={supportQuery}
+                onChangeText={setSupportQuery}
+                placeholder="Tixo ke baare me kuch bhi puchhein..."
+                placeholderTextColor={theme.subtext}
+                style={{ flex: 1, backgroundColor: theme.bg, color: theme.text, borderWidth: 1, borderColor: theme.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 }}
+              />
+              <TouchableOpacity onPress={() => sendSupportQuestion()} style={{ backgroundColor: theme.primary, width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" }}>
+                <TixoIcon name="send" size={18} color="#fff" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Private Account Chat Control Modal (in ☰ Menu) */}
+      <Modal visible={privacyOpen} transparent animationType="fade" onRequestClose={() => setPrivacyOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.sheetTitle, { color: theme.text }]}>Who Can Message You?</Text>
+            {[
+              { key: "everyone", label: "Everyone" },
+              { key: "followers", label: "Followers Only (Others go to Message Requests)" },
+              { key: "nobody", label: "Nobody (Private Chat Locked)" },
+            ].map((opt) => (
+              <TouchableOpacity
+                key={opt.key}
+                onPress={() => updateChatPrivacy(opt.key)}
+                style={[styles.menuRow, { borderBottomColor: theme.border, justifyContent: "space-between" }]}
+              >
+                <Text style={[styles.menuText, { color: theme.text, flex: 1 }]}>{opt.label}</Text>
+                {(me?.allow_messages_from || "everyone") === opt.key && <TixoIcon name="check" size={18} color={theme.primary} />}
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity onPress={() => setPrivacyOpen(false)} style={{ marginTop: 12, alignItems: "center" }}>
+              <Text style={{ color: theme.subtext, fontWeight: "700" }}>Close</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>

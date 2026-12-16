@@ -54,6 +54,38 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState("");
+  const [replyTarget, setReplyTarget] = useState<{ id: string; username: string } | null>(null);
+  const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
+
+  const formatAgo = (iso?: string) => {
+    if (!iso) return "";
+    const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (diff < 60) return "now";
+    if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+    return `${Math.floor(diff / 86400)}d`;
+  };
+
+  const handleCommentLike = async (commentId: string) => {
+    if (!isAuthed) return openPhoneLogin();
+    try {
+      const res = await api.toggleCommentLike(commentId);
+      setComments((prev) =>
+        prev.map((c) => {
+          if (c.id === commentId) return { ...c, is_liked: res.data.liked, likes_count: res.data.likes_count };
+          if (c.replies?.length) {
+            return {
+              ...c,
+              replies: c.replies.map((r: any) =>
+                r.id === commentId ? { ...r, is_liked: res.data.liked, likes_count: res.data.likes_count } : r
+              ),
+            };
+          }
+          return c;
+        })
+      );
+    } catch {}
+  };
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [sharesCount, setSharesCount] = useState(item.shares_count || 0);
@@ -136,8 +168,18 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
     }
     if (!newComment.trim()) return;
     try {
-      const res = await api.addComment(item.id, newComment.trim());
-      setComments([res.data, ...comments]);
+      const res = await api.addComment(item.id, newComment.trim(), replyTarget?.id);
+      if (replyTarget) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === replyTarget.id ? { ...c, replies: [...(c.replies || []), res.data] } : c
+          )
+        );
+        setExpandedReplies((prev) => ({ ...prev, [replyTarget.id]: true }));
+        setReplyTarget(null);
+      } else {
+        setComments((prev) => [res.data, ...prev]);
+      }
       setNewComment("");
     } catch (e: any) {
       Alert.alert("Blocked", e.response?.data?.detail || "Could not post comment");
@@ -413,34 +455,125 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
       </Modal>
 
       {/* Comments Modal */}
-      <Modal visible={commentsOpen} transparent animationType="slide">
+      <Modal visible={commentsOpen} transparent animationType="slide" onRequestClose={() => setCommentsOpen(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { maxHeight: "70%" }]}>
-            <Text style={styles.modalTitle}>Comments</Text>
-            <ScrollView style={{ maxHeight: 280 }}>
-              {comments.map((c) => (
-                <View key={c.id} style={{ marginBottom: 10 }}>
-                  <Text style={{ color: "#fff", fontWeight: "700" }}>@{c.user?.username}</Text>
-                  <Text style={{ color: "#cbd5e1" }}>{c.text}</Text>
-                </View>
-              ))}
-              {comments.length === 0 && <Text style={{ color: "#64748b", marginVertical: 12 }}>No comments yet.</Text>}
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setCommentsOpen(false)} />
+          <View style={[styles.modalCard, { maxHeight: "78%", backgroundColor: "#18181B", paddingHorizontal: 14, paddingTop: 10 }]}>
+            <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: "#52525B", alignSelf: "center", marginBottom: 10 }} />
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <Text style={[styles.modalTitle, { marginBottom: 0 }]}>Comments ({comments.length})</Text>
+              <TouchableOpacity onPress={() => setCommentsOpen(false)}>
+                <TixoIcon name="close" size={20} color="#A1A1AA" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 330 }} showsVerticalScrollIndicator={false}>
+              {comments.map((c) => {
+                const avatar = c.user?.avatar || c.user?.avatar_url;
+                const replies = c.replies || [];
+                const showReplies = !!expandedReplies[c.id];
+                return (
+                  <View key={c.id} style={{ marginBottom: 14 }}>
+                    <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+                      {avatar ? (
+                        <Image source={{ uri: avatar }} style={{ width: 34, height: 34, borderRadius: 17, marginRight: 10 }} />
+                      ) : (
+                        <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: "#EC4899", alignItems: "center", justifyContent: "center", marginRight: 10 }}>
+                          <Text style={{ color: "#fff", fontWeight: "800" }}>{(c.user?.username || "T")[0].toUpperCase()}</Text>
+                        </View>
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <Text style={{ color: "#fff", fontWeight: "700", fontSize: 13 }}>@{c.user?.username}</Text>
+                          <BlueTickBadge visible={c.user?.is_verified_blue_tick} tier={c.user?.verification_tier} size={12} />
+                          <Text style={{ color: "#71717A", fontSize: 11, marginLeft: 4 }}>{formatAgo(c.created_at)}</Text>
+                          {c.creator_liked && (
+                            <View style={{ flexDirection: "row", alignItems: "center", marginLeft: 4, backgroundColor: "rgba(239,68,68,0.18)", paddingHorizontal: 5, paddingVertical: 1, borderRadius: 8 }}>
+                              <TixoIcon name="heart-filled" size={10} color="#EF4444" />
+                            </View>
+                          )}
+                        </View>
+                        <Text style={{ color: "#F4F4F5", fontSize: 13.5, marginTop: 2 }}>{c.text}</Text>
+                        <TouchableOpacity onPress={() => setReplyTarget({ id: c.id, username: c.user?.username })} style={{ marginTop: 4 }}>
+                          <Text style={{ color: "#A1A1AA", fontSize: 11.5, fontWeight: "700" }}>Reply</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <TouchableOpacity onPress={() => handleCommentLike(c.id)} style={{ alignItems: "center", paddingLeft: 10 }}>
+                        <TixoIcon name={c.is_liked ? "heart-filled" : "heart"} size={16} color={c.is_liked ? "#EF4444" : "#A1A1AA"} />
+                        <Text style={{ color: "#A1A1AA", fontSize: 11, marginTop: 2 }}>{c.likes_count || 0}</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {replies.length > 0 && (
+                      <View style={{ marginLeft: 44, marginTop: 6 }}>
+                        <TouchableOpacity onPress={() => setExpandedReplies((p) => ({ ...p, [c.id]: !p[c.id] }))}>
+                          <Text style={{ color: "#A1A1AA", fontSize: 11.5, fontWeight: "700" }}>
+                            {showReplies ? "Hide replies" : `View ${replies.length} more ${replies.length === 1 ? "reply" : "replies"}`}
+                          </Text>
+                        </TouchableOpacity>
+                        {showReplies &&
+                          replies.map((r: any) => {
+                            const rAv = r.user?.avatar || r.user?.avatar_url;
+                            return (
+                              <View key={r.id} style={{ flexDirection: "row", alignItems: "flex-start", marginTop: 10 }}>
+                                {rAv ? (
+                                  <Image source={{ uri: rAv }} style={{ width: 26, height: 26, borderRadius: 13, marginRight: 8 }} />
+                                ) : (
+                                  <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: "#3B82F6", alignItems: "center", justifyContent: "center", marginRight: 8 }}>
+                                    <Text style={{ color: "#fff", fontWeight: "800", fontSize: 11 }}>{(r.user?.username || "T")[0].toUpperCase()}</Text>
+                                  </View>
+                                )}
+                                <View style={{ flex: 1 }}>
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                    <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>@{r.user?.username}</Text>
+                                    <Text style={{ color: "#71717A", fontSize: 10 }}>{formatAgo(r.created_at)}</Text>
+                                  </View>
+                                  <Text style={{ color: "#E4E4E7", fontSize: 13, marginTop: 1 }}>{r.text}</Text>
+                                </View>
+                                <TouchableOpacity onPress={() => handleCommentLike(r.id)} style={{ alignItems: "center", paddingLeft: 8 }}>
+                                  <TixoIcon name={r.is_liked ? "heart-filled" : "heart"} size={14} color={r.is_liked ? "#EF4444" : "#A1A1AA"} />
+                                  <Text style={{ color: "#A1A1AA", fontSize: 10 }}>{r.likes_count || 0}</Text>
+                                </TouchableOpacity>
+                              </View>
+                            );
+                          })}
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+              {comments.length === 0 && <Text style={{ color: "#71717A", marginVertical: 20, textAlign: "center" }}>No comments yet. Be the first!</Text>}
             </ScrollView>
-            <View style={{ flexDirection: "row", marginTop: 10 }}>
+
+            <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderTopWidth: 0.5, borderTopColor: "#27272A" }}>
+              {["❤️", "🙌", "🔥", "👏", "😢", "😍", "😮", "😂"].map((emo) => (
+                <TouchableOpacity key={emo} onPress={() => setNewComment((prev) => `${prev}${emo}`)} style={{ paddingHorizontal: 4 }}>
+                  <Text style={{ fontSize: 20 }}>{emo}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {replyTarget && (
+              <View style={{ flexDirection: "row", justifyContent: "space-between", backgroundColor: "#27272A", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginBottom: 6 }}>
+                <Text style={{ color: "#A1A1AA", fontSize: 11.5 }}>Replying to @{replyTarget.username}</Text>
+                <TouchableOpacity onPress={() => setReplyTarget(null)}>
+                  <Text style={{ color: "#EC4899", fontSize: 11.5, fontWeight: "700" }}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
               <TextInput
                 value={newComment}
                 onChangeText={setNewComment}
-                placeholder={isAuthed ? "Write a comment..." : "Tap Post to login with phone..."}
+                placeholder={isAuthed ? "Join the conversation..." : "Tap Post to login with phone..."}
                 placeholderTextColor="#94a3b8"
-                style={[styles.input, { flex: 1, marginBottom: 0, marginRight: 8 }]}
+                style={[styles.input, { flex: 1, marginBottom: 0, marginRight: 8, borderRadius: 20 }]}
               />
-              <TouchableOpacity onPress={postComment} style={[styles.mBtn, { backgroundColor: "#3B82F6" }]}>
-                <Text style={styles.mBtnText}>Post</Text>
+              <TouchableOpacity onPress={postComment} style={[styles.mBtn, { backgroundColor: "#EC4899", borderRadius: 20 }]}>
+                <TixoIcon name="send" size={18} color="#fff" />
               </TouchableOpacity>
             </View>
-            <TouchableOpacity onPress={() => setCommentsOpen(false)} style={{ marginTop: 10, alignSelf: "center" }}>
-              <Text style={{ color: "#94a3b8" }}>Close</Text>
-            </TouchableOpacity>
           </View>
         </View>
       </Modal>

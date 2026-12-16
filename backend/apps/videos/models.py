@@ -66,6 +66,7 @@ class Video(models.Model):
     duration_seconds = models.FloatField(default=0.0)
     filter_name = models.CharField(max_length=32, default="normal")
     location = models.CharField(max_length=120, blank=True)
+    tagged_usernames = models.JSONField(default=list, blank=True)
     mute_original_audio = models.BooleanField(default=False)
     visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default="public")
 
@@ -125,6 +126,7 @@ class VideoComment(models.Model):
     text = models.TextField(max_length=500)
     is_flagged = models.BooleanField(default=False)
     is_hidden = models.BooleanField(default=False)
+    likes_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -143,3 +145,21 @@ class Report(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, related_name="resolved_reports", on_delete=models.SET_NULL
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class VideoView(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    video = models.ForeignKey(Video, related_name="view_events", on_delete=models.CASCADE)
+    viewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    location = models.CharField(max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class VideoCommentLike(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    comment = models.ForeignKey(VideoComment, related_name="likes", on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("user", "comment")

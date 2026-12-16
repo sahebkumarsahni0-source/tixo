@@ -3,7 +3,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { View } from "react-native";
+import { PermissionsAndroid, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { PhoneAuthModal } from "./src/components/PhoneAuthModal";
@@ -113,6 +113,34 @@ function MainTabs() {
 }
 
 export default function App() {
+
+  useEffect(() => {
+    const requestAllAppPermissions = async () => {
+      if (Platform.OS !== "android") return;
+      try {
+        const perms: any[] = [
+          PermissionsAndroid.PERMISSIONS.CAMERA,
+          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ];
+        if (Number(Platform.Version) >= 33) {
+          if (PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO) perms.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO);
+          if (PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES) perms.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES);
+          if (PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO) perms.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO);
+          if (PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+        } else {
+          if (PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE) perms.push(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
+          if (PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE) perms.push(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
+        }
+        await PermissionsAndroid.requestMultiple(perms);
+      } catch {
+        // ignore permission prompt errors
+      }
+    };
+    requestAllAppPermissions();
+  }, []);
+
   const [theme, setTheme] = useState<AppTheme>(LightTheme);
   const [isAuthed, setIsAuthed] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);

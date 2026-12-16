@@ -21,6 +21,9 @@ class UserPublicSerializer(serializers.ModelSerializer):
             "followers_count",
             "following_count",
             "is_following",
+            "is_online",
+            "last_seen",
+            "allow_messages_from",
         ]
 
     def get_avatar(self, obj):
@@ -59,9 +62,14 @@ class UserMeSerializer(serializers.ModelSerializer):
             "following_count",
             "is_staff",
             "date_joined",
+            "is_online",
+            "last_seen",
+            "last_location",
+            "allow_messages_from",
         ]
         read_only_fields = [
             "id",
+            "phone",
             "verification_tier",
             "is_verified_blue_tick",
             "blue_tick_verified_at",
@@ -72,6 +80,10 @@ class UserMeSerializer(serializers.ModelSerializer):
             "following_count",
             "is_staff",
             "date_joined",
+            "is_online",
+            "last_seen",
+            "last_location",
+            "allow_messages_from",
         ]
 
     def get_avatar(self, obj):

@@ -198,6 +198,21 @@ class VideoUploadView(APIView):
             moderation_status="pending",
         )
 
+        if not music and video.video_url and "res.cloudinary.com" in video.video_url and "/video/upload/" in video.video_url:
+            extracted_audio = video.video_url.replace("/video/upload/", "/video/upload/f_mp3/", 1)
+            thumb_cover = video.thumbnail_url or request.user.avatar_url or ""
+            orig_track = MusicTrack.objects.create(
+                title=f"Original Audio - @{request.user.username}",
+                artist=request.user.full_name or request.user.username,
+                audio_url=extracted_audio,
+                cover_url=thumb_cover,
+                external_id=f"orig_{video.id}",
+                duration_seconds=max(5, int(video.duration_seconds or 15)),
+                usage_count=1,
+            )
+            video.music = orig_track
+            video.save(update_fields=["music"])
+
         raw_tags = set(t.strip().lstrip("#").lower() for t in data.get("hashtags", []) if t.strip())
         raw_tags.update(t.lower() for t in re.findall(r"#([A-Za-z0-9_]+)", video.caption))
         for tag_name in raw_tags:
@@ -297,8 +312,17 @@ class VideoShareView(APIView):
         watermark_url = raw_url
         uname = (video.creator.username or "tixo").replace("/", "")
         if raw_url and "res.cloudinary.com" in raw_url and "/video/upload/" in raw_url:
-            label = quote(f"TIXO @{uname}")
-            transform = f"fl_attachment:tixo_{uname}/l_text:Arial_30_bold:{label},co_white,b_rgb:00000090/fl_layer_apply,g_south_east,x_24,y_36"
+            brand = quote("TIXO")
+            handle = quote(f"@{uname}")
+            dur = max(4, int(video.duration_seconds or 10))
+            outro_start = max(2, dur - 2)
+            transform = (
+                f"fl_attachment:tixo_{uname}/"
+                f"l_text:Arial_24_bold:{brand},co_rgb:EC4899,e_shadow:35/fl_layer_apply,g_south_east,x_24,y_58/"
+                f"l_text:Arial_20_bold:{handle},co_white,e_shadow:35/fl_layer_apply,g_south_east,x_24,y_30/"
+                f"l_text:Arial_56_bold:{brand},co_rgb:EC4899,e_shadow:50/fl_layer_apply,g_center,y_-28,so_{outro_start}/"
+                f"l_text:Arial_26_bold:{handle},co_white,e_shadow:45/fl_layer_apply,g_center,y_28,so_{outro_start}"
+            )
             watermark_url = raw_url.replace("/video/upload/", f"/video/upload/{transform}/", 1)
         return Response({
             "shared": True,
@@ -317,7 +341,7 @@ class VideoCommentListCreateView(generics.ListCreateAPIView):
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
-        return VideoComment.objects.filter(video_id=self.kwargs["pk"], is_hidden=False).select_related("user").order_by("-created_at")
+        return VideoComment.objects.filter(video_id=self.kwargs["pk"], parent__isnull=True, is_hidden=False).select_related("user", "video").order_by("-likes_count", "-created_at")
 
     def create(self, request, *args, **kwargs):
         video = get_object_or_404(Video, id=self.kwargs["pk"], moderation_status="approved")
@@ -401,16 +425,38 @@ class MusicSearchView(APIView):
                 for t in qs
             ])
 
-        search_term = q or ("Bollywood trending hits" if tab == "trending" else "Arijit Singh Bhojpuri Punjabi hits")
+        search_term = q or ("Bollywood trending hits 2026" if tab == "trending" else "Hindi Punjabi Bhojpuri Pop hits")
         results = []
+        # Include recent Original / DB Tracks first when not searching specifically
+        db_qs = MusicTrack.objects.filter(is_copyright_cleared=True)
+        if q:
+            db_qs = db_qs.filter(Q(title__icontains=q) | Q(artist__icontains=q))
+        for t in db_qs.order_by("-usage_count")[:10]:
+            stream = t.audio_url or (t.audio_file.url if t.audio_file else "")
+            if stream:
+                results.append({
+                    "id": str(t.id),
+                    "external_id": t.external_id or f"db_{t.id}",
+                    "title": t.title,
+                    "artist": t.artist,
+                    "cover_url": t.cover_url,
+                    "audio_url": stream,
+                    "duration_seconds": t.duration_seconds,
+                    "is_saved": str(t.id) in saved_ids,
+                    "source": "original",
+                })
+
         try:
             resp = http_requests.get(
                 "https://itunes.apple.com/search",
-                params={"term": search_term, "media": "music", "entity": "song", "limit": 20, "country": "IN"},
+                params={"term": search_term, "media": "music", "entity": "song", "limit": 25, "country": "IN"},
                 timeout=5,
             )
             if resp.status_code == 200:
                 for item in resp.json().get("results", []):
+                    preview = item.get("previewUrl", "")
+                    if not preview:
+                        continue
                     ext_id = f"itunes_{item.get('trackId', '')}"
                     results.append({
                         "id": None,
@@ -418,7 +464,7 @@ class MusicSearchView(APIView):
                         "title": item.get("trackName", "Unknown Track"),
                         "artist": item.get("artistName", "Unknown Artist"),
                         "cover_url": item.get("artworkUrl100", ""),
-                        "audio_url": item.get("previewUrl", ""),
+                        "audio_url": preview,
                         "duration_seconds": max(15, int((item.get("trackTimeMillis") or 30000) / 1000)),
                         "is_saved": ext_id in saved_ext_ids,
                         "source": "internet",
@@ -426,7 +472,7 @@ class MusicSearchView(APIView):
         except Exception:
             pass
 
-        if not results:
+        if len(results) < 12:
             for item in FALLBACK_TRENDING_SONGS:
                 if q and q.lower() not in item["title"].lower() and q.lower() not in item["artist"].lower():
                     continue
@@ -464,3 +510,36 @@ class ReportCreateView(generics.CreateAPIView):
 
     def perform_create(self, serializer):
         serializer.save(reporter=self.request.user)
+
+
+class VideoViewPingView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, pk):
+        video = get_object_or_404(Video, id=pk, moderation_status="approved")
+        Video.objects.filter(id=video.id).update(views_count=F("views_count") + 1)
+        loc = str(request.data.get("location", "") or "").strip()[:120]
+        if not loc and request.user.is_authenticated:
+            loc = request.user.last_location or ""
+        VideoView.objects.create(
+            video=video,
+            viewer=request.user if request.user.is_authenticated else None,
+            location=loc,
+        )
+        return Response({"ok": True})
+
+
+class ToggleCommentLikeView(APIView):
+    def post(self, request, comment_id):
+        comment = get_object_or_404(VideoComment, id=comment_id, is_hidden=False)
+        existing = VideoCommentLike.objects.filter(user=request.user, comment=comment).first()
+        if existing:
+            existing.delete()
+            VideoComment.objects.filter(id=comment.id, likes_count__gt=0).update(likes_count=F("likes_count") - 1)
+            liked = False
+        else:
+            VideoCommentLike.objects.create(user=request.user, comment=comment)
+            VideoComment.objects.filter(id=comment.id).update(likes_count=F("likes_count") + 1)
+            liked = True
+        comment.refresh_from_db()
+        return Response({"liked": liked, "likes_count": comment.likes_count})

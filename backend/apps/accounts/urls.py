@@ -14,6 +14,9 @@ from .views import (
     RegisterFCMDeviceView,
     RegisterView,
     RequestOTPView,
+    BlockedUsersListView,
+    SupportAIChatView,
+    ToggleBlockUserView,
     ToggleFollowView,
 )
 
@@ -33,4 +36,7 @@ urlpatterns = [
     path("blue-tick/apply/", BlueTickApplyView.as_view(), name="blue-tick-apply"),
     path("blue-tick/status/", BlueTickStatusView.as_view(), name="blue-tick-status"),
     path("devices/fcm/", RegisterFCMDeviceView.as_view(), name="register-fcm"),
+    path("users/<uuid:user_id>/block/", ToggleBlockUserView.as_view(), name="toggle-block-user"),
+    path("blocked/", BlockedUsersListView.as_view(), name="blocked-users"),
+    path("support-ai/", SupportAIChatView.as_view(), name="support-ai"),
 ]

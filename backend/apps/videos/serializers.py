@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from apps.accounts.serializers import UserPublicSerializer
-from .models import Hashtag, MusicTrack, Report, Video, VideoComment, VideoLike, VideoRepost, VideoSave
+from .models import Hashtag, MusicTrack, Report, Video, VideoComment, VideoCommentLike, VideoLike, VideoRepost, VideoSave
 
 
 class MusicTrackSerializer(serializers.ModelSerializer):
@@ -58,6 +58,7 @@ class VideoSerializer(serializers.ModelSerializer):
             "duration_seconds",
             "filter_name",
             "location",
+            "tagged_usernames",
             "mute_original_audio",
             "visibility",
             "moderation_status",
@@ -118,6 +119,7 @@ class VideoUploadSerializer(serializers.Serializer):
     duration_seconds = serializers.FloatField(required=False, default=15.0)
     filter_name = serializers.CharField(max_length=32, required=False, default="normal")
     location = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    tagged_usernames = serializers.ListField(child=serializers.CharField(max_length=40), required=False, default=list)
     mute_original_audio = serializers.BooleanField(required=False, default=False)
     caption = serializers.CharField(max_length=500, required=False, allow_blank=True)
     hashtags = serializers.ListField(child=serializers.CharField(max_length=64), required=False, default=list)
@@ -145,11 +147,32 @@ class VideoUploadSerializer(serializers.Serializer):
 
 class VideoCommentSerializer(serializers.ModelSerializer):
     user = UserPublicSerializer(read_only=True)
+    is_liked = serializers.SerializerMethodField()
+    creator_liked = serializers.SerializerMethodField()
+    replies = serializers.SerializerMethodField()
 
     class Meta:
         model = VideoComment
-        fields = ["id", "video", "user", "parent", "text", "is_flagged", "created_at"]
-        read_only_fields = ["id", "video", "user", "is_flagged", "created_at"]
+        fields = [
+            "id", "video", "user", "parent", "text", "is_flagged",
+            "likes_count", "is_liked", "creator_liked", "replies", "created_at",
+        ]
+        read_only_fields = ["id", "video", "user", "is_flagged", "likes_count", "created_at"]
+
+    def get_is_liked(self, obj):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return False
+        return VideoCommentLike.objects.filter(user=req.user, comment=obj).exists()
+
+    def get_creator_liked(self, obj):
+        return VideoCommentLike.objects.filter(user_id=obj.video.creator_id, comment=obj).exists()
+
+    def get_replies(self, obj):
+        if obj.parent_id is not None:
+            return []
+        qs = obj.replies.filter(is_hidden=False).select_related("user").order_by("created_at")[:20]
+        return VideoCommentSerializer(qs, many=True, context=self.context).data
 
 
 class ReportSerializer(serializers.ModelSerializer):

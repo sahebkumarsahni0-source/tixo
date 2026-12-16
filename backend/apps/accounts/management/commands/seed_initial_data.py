@@ -48,10 +48,65 @@ def _sync_v2_postgres_schema():
             cur.execute(sql)
 
 
+
+def _ensure_v4_schema():
+    from django.db import connection
+    from apps.accounts.models import UserBlock
+    from apps.livestream.models import LiveGuest, LiveModeration
+    from apps.videos.models import VideoCommentLike, VideoView
+
+    existing_tables = set(connection.introspection.table_names())
+    with connection.schema_editor() as editor:
+        for model in (UserBlock, LiveGuest, LiveModeration, VideoView, VideoCommentLike):
+            if model._meta.db_table not in existing_tables:
+                try:
+                    editor.create_model(model)
+                except Exception:
+                    pass
+
+    alter_stmts = [
+        "ALTER TABLE accounts_user ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ NULL",
+        "ALTER TABLE accounts_user ADD COLUMN IF NOT EXISTS is_online BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE accounts_user ADD COLUMN IF NOT EXISTS last_location VARCHAR(120) NOT NULL DEFAULT ''",
+        "ALTER TABLE accounts_user ADD COLUMN IF NOT EXISTS allow_messages_from VARCHAR(20) NOT NULL DEFAULT 'everyone'",
+        "ALTER TABLE videos_video ADD COLUMN IF NOT EXISTS tagged_usernames JSONB NOT NULL DEFAULT '[]'::jsonb",
+        "ALTER TABLE videos_videocomment ADD COLUMN IF NOT EXISTS likes_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS beauty_filter VARCHAR(32) NOT NULL DEFAULT 'natural'",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_active BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_opponent_id UUID NULL",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_opponent_name VARCHAR(80) NOT NULL DEFAULT ''",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_host_score BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_opponent_score BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE livestream_livestream ADD COLUMN IF NOT EXISTS pk_ends_at TIMESTAMPTZ NULL",
+        "ALTER TABLE livestream_livecomment ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE messaging_chatroom ADD COLUMN IF NOT EXISTS disappear_seconds INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE messaging_chatroom ADD COLUMN IF NOT EXISTS typing_username VARCHAR(60) NOT NULL DEFAULT ''",
+        "ALTER TABLE messaging_chatroom ADD COLUMN IF NOT EXISTS typing_at TIMESTAMPTZ NULL",
+        "ALTER TABLE messaging_chatroom ADD COLUMN IF NOT EXISTS active_call_by VARCHAR(60) NOT NULL DEFAULT ''",
+        "ALTER TABLE messaging_chatroom ADD COLUMN IF NOT EXISTS active_call_participants JSONB NOT NULL DEFAULT '[]'::jsonb",
+        "ALTER TABLE messaging_chatparticipant ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE messaging_chatparticipant ADD COLUMN IF NOT EXISTS is_accepted BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE messaging_chatparticipant ADD COLUMN IF NOT EXISTS wallpaper VARCHAR(64) NOT NULL DEFAULT 'default'",
+        "ALTER TABLE messaging_message ADD COLUMN IF NOT EXISTS msg_type VARCHAR(20) NOT NULL DEFAULT 'text'",
+        "ALTER TABLE messaging_message ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE messaging_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE messaging_message ADD COLUMN IF NOT EXISTS is_encrypted BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE messaging_message ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NULL",
+    ]
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cur:
+            for stmt in alter_stmts:
+                try:
+                    cur.execute(stmt)
+                except Exception:
+                    pass
+
+
 class Command(BaseCommand):
     help = "Syncs v2 schema and seeds initial Coin Packages (1 Coin = ₹1.00) and Music Tracks"
 
     def handle(self, *args, **options):
+        _ensure_v4_schema()
         _sync_v2_postgres_schema()
 
         packages = [
