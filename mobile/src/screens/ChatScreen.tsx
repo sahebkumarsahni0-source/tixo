@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation } from "@react-navigation/native";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -14,10 +15,12 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { launchImageLibrary } from "react-native-image-picker";
+import Video from "react-native-video";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
 import { TixoIcon } from "../components/TixoIcon";
-import { api } from "../services/api";
+import { api, API_BASE_URL } from "../services/api";
 
 const WALLPAPERS: Record<string, string> = {
   default: "transparent",
@@ -54,7 +57,15 @@ export const ChatScreen: React.FC = () => {
   const [reactMsg, setReactMsg] = useState<any>(null);
   const [shareReels, setShareReels] = useState<any[]>([]);
   const [shareLives, setShareLives] = useState<any[]>([]);
+  const [customWallpaperUri, setCustomWallpaperUri] = useState<string | null>(null);
+  const [playingReel, setPlayingReel] = useState<any>(null);
   const listRef = useRef<FlatList>(null);
+
+  const hostBase = API_BASE_URL.replace("/api/v1", "");
+  const toAbsUrl = (u?: string) => {
+    if (!u) return "";
+    return u.startsWith("http") ? u : `${hostBase}${u.startsWith("/") ? "" : "/"}${u}`;
+  };
 
   const loadInbox = async () => {
     if (!isAuthed) return;
@@ -88,8 +99,36 @@ export const ChatScreen: React.FC = () => {
 
   const openRoom = async (room: any) => {
     setActiveRoom(room);
+    try {
+      const savedWall = await AsyncStorage.getItem(`tixo_chat_wall_${room.id}`);
+      setCustomWallpaperUri(savedWall || null);
+    } catch {
+      setCustomWallpaperUri(null);
+    }
     await loadRoomMessages(room.id);
     setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 150);
+  };
+
+  const pickGalleryWallpaper = async () => {
+    if (!activeRoom?.id) return;
+    try {
+      const res = await launchImageLibrary({ mediaType: "photo", quality: 0.85 });
+      const uri = res.assets?.[0]?.uri;
+      if (!uri) return;
+      await AsyncStorage.setItem(`tixo_chat_wall_${activeRoom.id}`, uri);
+      setCustomWallpaperUri(uri);
+      setSettingsModal(false);
+    } catch {
+      Alert.alert("Wallpaper", "Photo select nahi ho paya.");
+    }
+  };
+
+  const clearGalleryWallpaper = async () => {
+    if (!activeRoom?.id) return;
+    try {
+      await AsyncStorage.removeItem(`tixo_chat_wall_${activeRoom.id}`);
+      setCustomWallpaperUri(null);
+    } catch {}
   };
 
   useEffect(() => {
@@ -177,7 +216,7 @@ export const ChatScreen: React.FC = () => {
   };
 
   const renderAvatar = (userObj: any, size = 44) => {
-    const uri = userObj?.avatar || userObj?.avatar_url;
+    const uri = toAbsUrl(userObj?.avatar || userObj?.avatar_url);
     const initial = (userObj?.username || "T")[0].toUpperCase();
     return (
       <View style={{ width: size, height: size, position: "relative" }}>
@@ -284,45 +323,121 @@ export const ChatScreen: React.FC = () => {
           </View>
         )}
 
-        <View style={{ flex: 1, backgroundColor: wallBg }}>
+        <View style={{ flex: 1, backgroundColor: customWallpaperUri ? "transparent" : wallBg, position: "relative" }}>
+          {customWallpaperUri ? (
+            <>
+              <Image source={{ uri: customWallpaperUri }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+              <View style={[StyleSheet.absoluteFillObject, { backgroundColor: "rgba(0,0,0,0.22)" }]} />
+            </>
+          ) : null}
+
           <FlatList
             ref={listRef}
             data={messages}
             keyExtractor={(m) => String(m.id)}
-            contentContainerStyle={{ padding: 14 }}
+            contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10 }}
             renderItem={({ item }) => {
               const mine = item.sender?.id === me?.id;
               const rxEntries = Object.entries(item.reactions || {});
+
+              // Visual Instagram-Style Reel Card inside Chat
+              if (item.msg_type === "reel" && item.payload && (item.payload.playback_url || item.payload.thumbnail || item.payload.video_id)) {
+                const p = item.payload;
+                const thumbUri = toAbsUrl(p.thumbnail);
+                const creatorAv = toAbsUrl(p.creator_avatar);
+                return (
+                  <View style={{ alignSelf: mine ? "flex-end" : "flex-start", marginBottom: 6 }}>
+                    {activeRoom.is_group && !mine && (
+                      <Text style={{ color: theme.primary, fontSize: 10.5, fontWeight: "800", marginBottom: 2 }}>@{item.sender?.username}</Text>
+                    )}
+                    <TouchableOpacity
+                      activeOpacity={0.9}
+                      onPress={() => setPlayingReel(p)}
+                      onLongPress={() => setReactMsg(item)}
+                      style={styles.reelCard}
+                    >
+                      {thumbUri ? (
+                        <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                      ) : (
+                        <View style={[StyleSheet.absoluteFillObject, { backgroundColor: "#18181B", alignItems: "center", justifyContent: "center" }]}>
+                          <TixoIcon name="reels" size={34} color="#52525B" />
+                        </View>
+                      )}
+                      <View style={[StyleSheet.absoluteFillObject, { backgroundColor: "rgba(0,0,0,0.18)" }]} />
+
+                      {/* Top Creator Overlay */}
+                      <View style={styles.reelCardHeader}>
+                        {creatorAv ? (
+                          <Image source={{ uri: creatorAv }} style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1, borderColor: "#fff" }} />
+                        ) : (
+                          <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: theme.primary, alignItems: "center", justifyContent: "center" }}>
+                            <Text style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}>
+                              {(p.creator_username || "T")[0].toUpperCase()}
+                            </Text>
+                          </View>
+                        )}
+                        <Text numberOfLines={1} style={styles.reelCardUser}>@{p.creator_username || "tixo"}</Text>
+                      </View>
+
+                      {/* Center Play Button */}
+                      <View style={styles.reelPlayCircle}>
+                        <TixoIcon name="play" size={20} color="#fff" />
+                      </View>
+
+                      {/* Bottom Reels Badge & Time */}
+                      <View style={styles.reelCardFooter}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flex: 1 }}>
+                          <TixoIcon name="reels" size={14} color="#fff" />
+                          <Text numberOfLines={1} style={{ color: "#fff", fontSize: 11, fontWeight: "700", flex: 1 }}>
+                            {p.caption || "Watch Reel"}
+                          </Text>
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: mine ? "flex-end" : "flex-start", gap: 4, marginTop: 2 }}>
+                      <Text style={{ color: customWallpaperUri ? "#E4E4E7" : theme.subtext, fontSize: 9.5 }}>
+                        {new Date(item.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </Text>
+                      {mine && <TixoIcon name="check-double" size={13} color={item.is_read ? "#38BDF8" : (customWallpaperUri ? "#E4E4E7" : theme.subtext)} />}
+                    </View>
+                  </View>
+                );
+              }
+
               return (
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onLongPress={() => setReactMsg(item)}
                   style={[
                     styles.bubble,
-                    mine ? { alignSelf: "flex-end", backgroundColor: theme.primary } : { alignSelf: "flex-start", backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border },
+                    mine
+                      ? { alignSelf: "flex-end", backgroundColor: theme.primary }
+                      : { alignSelf: "flex-start", backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border },
                   ]}
                 >
                   {activeRoom.is_group && !mine && (
-                    <Text style={{ color: theme.primary, fontSize: 10.5, fontWeight: "800", marginBottom: 2 }}>@{item.sender?.username}</Text>
+                    <Text style={{ color: theme.primary, fontSize: 10.5, fontWeight: "800", marginBottom: 1 }}>@{item.sender?.username}</Text>
                   )}
-                  {item.msg_type === "gift" && <Text style={{ fontSize: 16, marginBottom: 2 }}>🪙</Text>}
+                  {item.msg_type === "gift" && <Text style={{ fontSize: 15, marginBottom: 1 }}>🪙</Text>}
                   {item.msg_type === "reel" && (
-                    <Text style={{ color: mine ? "#FDE047" : theme.primary, fontSize: 10.5, fontWeight: "800", marginBottom: 2 }}>REEL SHARED</Text>
+                    <Text style={{ color: mine ? "#FDE047" : theme.primary, fontSize: 10, fontWeight: "800", marginBottom: 1 }}>REEL SHARED</Text>
                   )}
                   {item.msg_type === "live" && (
-                    <Text style={{ color: "#EF4444", fontSize: 10.5, fontWeight: "800", marginBottom: 2 }}>LIVE STREAM</Text>
+                    <Text style={{ color: "#EF4444", fontSize: 10, fontWeight: "800", marginBottom: 1 }}>LIVE STREAM</Text>
                   )}
-                  <Text style={{ color: mine ? "#fff" : theme.text, fontSize: 14.5 }}>{item.text}</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, marginTop: 4 }}>
-                    <Text style={{ color: mine ? "rgba(255,255,255,0.75)" : theme.subtext, fontSize: 10 }}>
-                      {new Date(item.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </Text>
-                    {mine && <TixoIcon name="check-double" size={14} color={item.is_read ? "#38BDF8" : "rgba(255,255,255,0.65)"} />}
+                  <View style={{ flexDirection: "row", alignItems: "flex-end", flexWrap: "wrap", gap: 6 }}>
+                    <Text style={{ color: mine ? "#fff" : theme.text, fontSize: 14, lineHeight: 19 }}>{item.text}</Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, marginLeft: "auto" }}>
+                      <Text style={{ color: mine ? "rgba(255,255,255,0.72)" : theme.subtext, fontSize: 9.5 }}>
+                        {new Date(item.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </Text>
+                      {mine && <TixoIcon name="check-double" size={13} color={item.is_read ? "#38BDF8" : "rgba(255,255,255,0.65)"} />}
+                    </View>
                   </View>
                   {rxEntries.length > 0 && (
                     <View style={styles.rxPill}>
                       <Text style={{ fontSize: 10, color: theme.text, fontWeight: "700" }}>
-                        {rxEntries.map(([u, r]) => `${r}`).slice(0, 3).join(" • ")} ({rxEntries.length})
+                        {rxEntries.map(([, r]) => `${r}`).slice(0, 3).join(" • ")} ({rxEntries.length})
                       </Text>
                     </View>
                   )}
@@ -333,20 +448,53 @@ export const ChatScreen: React.FC = () => {
         </View>
 
         <View style={[styles.inputRow, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
-          <TouchableOpacity onPress={openSharePicker} style={{ padding: 8 }}>
+          <TouchableOpacity onPress={openSharePicker} style={{ padding: 6 }}>
             <TixoIcon name="plus" size={22} color={theme.primary} />
           </TouchableOpacity>
           <TextInput
             value={text}
             onChangeText={handleTyping}
-            placeholder="Message (E2EE Secured)..."
+            placeholder="Message..."
             placeholderTextColor={theme.subtext}
             style={[styles.input, { color: theme.text, backgroundColor: theme.bg }]}
           />
           <TouchableOpacity onPress={() => sendMsg("text")} style={[styles.sendBtn, { backgroundColor: theme.primary }]}>
-            <TixoIcon name="send" size={18} color="#fff" />
+            <TixoIcon name="send" size={17} color="#fff" />
           </TouchableOpacity>
         </View>
+
+        {/* Full-Screen Shared Reel Player Modal */}
+        <Modal visible={!!playingReel} animationType="slide" onRequestClose={() => setPlayingReel(null)}>
+          <View style={{ flex: 1, backgroundColor: "#000" }}>
+            {playingReel?.playback_url ? (
+              <Video
+                source={{ uri: toAbsUrl(playingReel.playback_url) }}
+                style={StyleSheet.absoluteFillObject}
+                resizeMode="cover"
+                repeat
+                controls
+              />
+            ) : (
+              <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ color: "#fff", fontSize: 15 }}>Reel unavailable</Text>
+              </View>
+            )}
+            <TouchableOpacity
+              onPress={() => setPlayingReel(null)}
+              style={{ position: "absolute", top: 20, left: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" }}
+            >
+              <TixoIcon name="back" size={22} color="#fff" />
+            </TouchableOpacity>
+            {!!playingReel?.creator_username && (
+              <View style={{ position: "absolute", top: 26, left: 68 }}>
+                <Text style={{ color: "#fff", fontWeight: "800", fontSize: 15 }}>@{playingReel.creator_username}</Text>
+                {!!playingReel.caption && (
+                  <Text numberOfLines={1} style={{ color: "#E4E4E7", fontSize: 12, maxWidth: 250 }}>{playingReel.caption}</Text>
+                )}
+              </View>
+            )}
+          </View>
+        </Modal>
 
         {/* Message Reaction Modal */}
         <Modal visible={!!reactMsg} transparent animationType="fade" onRequestClose={() => setReactMsg(null)}>
@@ -361,7 +509,7 @@ export const ChatScreen: React.FC = () => {
           </TouchableOpacity>
         </Modal>
 
-        {/* Chat Room Settings Modal (Pin, Wallpaper, Disappearing, Block & Report) */}
+        {/* Chat Room Settings Modal (Pin, Custom Photo Wallpaper, Disappearing, Block & Report) */}
         <Modal visible={settingsModal} transparent animationType="slide" onRequestClose={() => setSettingsModal(false)}>
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
@@ -375,15 +523,35 @@ export const ChatScreen: React.FC = () => {
                 <Text style={[styles.optText, { color: theme.text }]}>{activeRoom.is_pinned ? "Unpin Chat" : "Pin Conversation"}</Text>
               </TouchableOpacity>
 
-              <Text style={{ color: theme.subtext, fontSize: 12, marginTop: 8, marginBottom: 6 }}>Chat Wallpaper</Text>
-              <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+              <Text style={{ color: theme.subtext, fontSize: 12, marginTop: 10, marginBottom: 6 }}>Chat Wallpaper</Text>
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+                <TouchableOpacity
+                  onPress={pickGalleryWallpaper}
+                  style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: theme.primary, paddingVertical: 9, borderRadius: 10 }}
+                >
+                  <TixoIcon name="gallery" size={16} color="#fff" />
+                  <Text style={{ color: "#fff", fontSize: 12, fontWeight: "800" }}>Apni Photo Lagayein</Text>
+                </TouchableOpacity>
+                {customWallpaperUri && (
+                  <TouchableOpacity
+                    onPress={clearGalleryWallpaper}
+                    style={{ paddingHorizontal: 12, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: "#EF4444" }}
+                  >
+                    <Text style={{ color: "#EF4444", fontSize: 12, fontWeight: "700" }}>Remove</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                 {Object.keys(WALLPAPERS).map((w) => (
                   <TouchableOpacity
                     key={w}
-                    onPress={() => api.setRoomWallpaper(activeRoom.id, w).then((r) => setActiveRoom({ ...activeRoom, wallpaper: r.data.wallpaper }))}
-                    style={[styles.miniPill, { backgroundColor: activeRoom.wallpaper === w ? theme.primary : theme.bg, borderWidth: 1, borderColor: theme.border }]}
+                    onPress={async () => {
+                      await clearGalleryWallpaper();
+                      api.setRoomWallpaper(activeRoom.id, w).then((r) => setActiveRoom({ ...activeRoom, wallpaper: r.data.wallpaper }));
+                    }}
+                    style={[styles.miniPill, { backgroundColor: !customWallpaperUri && activeRoom.wallpaper === w ? theme.primary : theme.bg, borderWidth: 1, borderColor: theme.border }]}
                   >
-                    <Text style={{ color: activeRoom.wallpaper === w ? "#fff" : theme.text, fontSize: 11, fontWeight: "700" }}>{w}</Text>
+                    <Text style={{ color: !customWallpaperUri && activeRoom.wallpaper === w ? "#fff" : theme.text, fontSize: 11, fontWeight: "700" }}>{w}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -462,18 +630,35 @@ export const ChatScreen: React.FC = () => {
                   </TouchableOpacity>
                 ))}
 
-                {shareReels.map((r) => (
-                  <TouchableOpacity
-                    key={r.id}
-                    onPress={() => sendMsg("reel", `Watch Reel by @${r.creator?.username}: ${r.caption || "Short Video"}`, { video_id: r.id })}
-                    style={styles.optRow}
-                  >
-                    <TixoIcon name="reels" size={18} color={theme.primary} />
-                    <Text numberOfLines={1} style={[styles.optText, { color: theme.text, flex: 1 }]}>
-                      Reel: @{r.creator?.username} - {r.caption || "Reel"}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                {shareReels.map((r) => {
+                  const pUrl = toAbsUrl(r.playback_url || r.video_url);
+                  const tUrl =
+                    toAbsUrl(r.thumbnail || r.thumbnail_url) ||
+                    (pUrl.includes("res.cloudinary.com") && pUrl.includes("/video/upload/")
+                      ? pUrl.replace("/video/upload/", "/video/upload/so_0,w_420,h_720,c_fill/").replace(/\.(mp4|mov|webm|mkv)$/i, ".jpg")
+                      : "");
+                  return (
+                    <TouchableOpacity
+                      key={r.id}
+                      onPress={() =>
+                        sendMsg("reel", `Shared a Reel by @${r.creator?.username || "tixo"}`, {
+                          video_id: r.id,
+                          playback_url: pUrl,
+                          thumbnail: tUrl,
+                          creator_username: r.creator?.username || "tixo",
+                          creator_avatar: r.creator?.avatar || r.creator?.avatar_url || "",
+                          caption: r.caption || "",
+                        })
+                      }
+                      style={styles.optRow}
+                    >
+                      <TixoIcon name="reels" size={18} color={theme.primary} />
+                      <Text numberOfLines={1} style={[styles.optText, { color: theme.text, flex: 1 }]}>
+                        Reel: @{r.creator?.username} - {r.caption || "Reel"}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
               <TouchableOpacity onPress={() => setShareModal(false)} style={{ marginTop: 10, alignItems: "center" }}>
                 <Text style={{ color: theme.subtext, fontWeight: "700" }}>Cancel</Text>
@@ -618,11 +803,16 @@ const styles = StyleSheet.create({
   chatHeader: { flexDirection: "row", alignItems: "center", paddingTop: 14, paddingBottom: 12, paddingHorizontal: 14, borderBottomWidth: 1 },
   reqBanner: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1 },
   callBanner: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#15803D", paddingHorizontal: 14, paddingVertical: 8 },
-  bubble: { maxWidth: "78%", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, marginBottom: 10 },
-  rxPill: { marginTop: 4, backgroundColor: "rgba(0,0,0,0.18)", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, alignSelf: "flex-end" },
-  inputRow: { flexDirection: "row", alignItems: "center", padding: 10, borderTopWidth: 1, gap: 6 },
-  input: { flex: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 },
-  sendBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  bubble: { maxWidth: "78%", paddingHorizontal: 13, paddingVertical: 7, borderRadius: 18, marginBottom: 4 },
+  reelCard: { width: 176, height: 268, borderRadius: 16, overflow: "hidden", backgroundColor: "#18181B", justifyContent: "space-between", padding: 10 },
+  reelCardHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
+  reelCardUser: { color: "#fff", fontSize: 12, fontWeight: "800", textShadowColor: "rgba(0,0,0,0.7)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, flex: 1 },
+  reelPlayCircle: { alignSelf: "center", width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,0.48)", alignItems: "center", justifyContent: "center" },
+  reelCardFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  rxPill: { marginTop: 3, backgroundColor: "rgba(0,0,0,0.18)", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, alignSelf: "flex-end" },
+  inputRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8, borderTopWidth: 1, gap: 6 },
+  input: { flex: 1, borderRadius: 20, paddingHorizontal: 15, paddingVertical: 8, fontSize: 14 },
+  sendBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
   tabPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
   miniPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "center", padding: 20 },

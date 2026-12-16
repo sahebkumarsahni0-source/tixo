@@ -59,7 +59,13 @@ class LiveStreamSerializer(serializers.ModelSerializer):
 class ActiveLiveStreamListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = LiveStreamSerializer
-    queryset = LiveStream.objects.filter(status="live").select_related("host").order_by("-viewer_count", "-started_at")
+
+    def get_queryset(self):
+        # Auto-expire stale live streams older than 6 hours and exclude old demo streams
+        cutoff = timezone.now() - timedelta(hours=6)
+        LiveStream.objects.filter(status="live", started_at__lt=cutoff).update(status="ended", pk_active=False)
+        LiveStream.objects.filter(status="live", title="Live with fans!").update(status="ended", pk_active=False)
+        return LiveStream.objects.filter(status="live").select_related("host").order_by("-viewer_count", "-started_at")
 
 
 class LiveRankingView(APIView):

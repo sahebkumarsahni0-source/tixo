@@ -107,6 +107,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         _ensure_v4_schema()
+        from apps.livestream.models import LiveStream
+        LiveStream.objects.filter(title="Live with fans!", status="live").update(status="ended")
         _sync_v2_postgres_schema()
 
         packages = [

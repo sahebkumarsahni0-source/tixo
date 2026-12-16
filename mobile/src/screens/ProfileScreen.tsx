@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -42,6 +42,7 @@ export const ProfileScreen: React.FC = () => {
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsData, setInsightsData] = useState<any>(null);
   const [supportOpen, setSupportOpen] = useState(false);
+  const supportScrollRef = useRef<ScrollView>(null);
   const [supportQuery, setSupportQuery] = useState("");
   const [supportMsgs, setSupportMsgs] = useState<{ from: "ai" | "user"; text: string }[]>([
     { from: "ai", text: "Namaste! Main Tixo AI Support hoon. App ke kisi bhi feature ke baare me puchhein — Reels, Live, PK Battle, Coins, Razorpay, Ticks, Chat ya Insights!" },
@@ -70,6 +71,7 @@ export const ProfileScreen: React.FC = () => {
     try {
       const res = await api.askSupportAI(q);
       setSupportMsgs((prev) => [...prev, { from: "ai", text: res.data.reply }]);
+      setTimeout(() => supportScrollRef.current?.scrollToEnd({ animated: true }), 100);
       if (res.data.suggestions) setSupportSuggestions(res.data.suggestions);
     } catch {
       setSupportMsgs((prev) => [...prev, { from: "ai", text: "Network issue — kripya dubara try karein." }]);
@@ -700,8 +702,8 @@ export const ProfileScreen: React.FC = () => {
 
       {/* Creator Insights & Analytics Charts Modal (in ☰ Menu) */}
       <Modal visible={insightsOpen} transparent animationType="slide" onRequestClose={() => setInsightsOpen(false)}>
-        <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheetCard, { backgroundColor: theme.card, maxHeight: "86%" }]}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card, maxHeight: "90%" }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Creator Insights & Charts</Text>
               <TouchableOpacity onPress={() => setInsightsOpen(false)}>
@@ -773,15 +775,15 @@ export const ProfileScreen: React.FC = () => {
 
       {/* Tixo AI Support Modal (in ☰ Menu) */}
       <Modal visible={supportOpen} transparent animationType="slide" onRequestClose={() => setSupportOpen(false)}>
-        <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheetCard, { backgroundColor: theme.card, height: "82%" }]}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card, height: "88%" }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Tixo AI Support (24x7)</Text>
               <TouchableOpacity onPress={() => setSupportOpen(false)}>
                 <TixoIcon name="close" size={22} color={theme.subtext} />
               </TouchableOpacity>
             </View>
-            <ScrollView style={{ flex: 1, marginBottom: 10 }}>
+            <ScrollView ref={supportScrollRef} style={{ flex: 1, marginBottom: 10 }} onContentSizeChange={() => supportScrollRef.current?.scrollToEnd({ animated: true })}>
               {supportMsgs.map((m, idx) => (
                 <View
                   key={idx}
@@ -829,8 +831,8 @@ export const ProfileScreen: React.FC = () => {
 
       {/* Private Account Chat Control Modal (in ☰ Menu) */}
       <Modal visible={privacyOpen} transparent animationType="fade" onRequestClose={() => setPrivacyOpen(false)}>
-        <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheetCard, { backgroundColor: theme.card }]}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.sheet, { backgroundColor: theme.card }]}>
             <Text style={[styles.sheetTitle, { color: theme.text }]}>Who Can Message You?</Text>
             {[
               { key: "everyone", label: "Everyone" },

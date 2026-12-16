@@ -88,6 +88,60 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
   };
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareFriends, setShareFriends] = useState<any[]>([]);
+  const [shareSearch, setShareSearch] = useState("");
+  const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+  const [sendingReel, setSendingReel] = useState(false);
+
+  const openShareSheet = async () => {
+    setShareOpen(true);
+    setSelectedFriends([]);
+    try {
+      const res = await api.searchMessageUsers("");
+      setShareFriends(res.data || []);
+    } catch {}
+  };
+
+  const sendReelToFriends = async () => {
+    if (!isAuthed) {
+      setShareOpen(false);
+      return openPhoneLogin();
+    }
+    if (selectedFriends.length === 0) return;
+    setSendingReel(true);
+    try {
+      const thumb =
+        item.thumbnail ||
+        item.thumbnail_url ||
+        (playbackUri.includes("res.cloudinary.com") && playbackUri.includes("/video/upload/")
+          ? playbackUri.replace("/video/upload/", "/video/upload/so_0,w_420,h_720,c_fill/").replace(/\.(mp4|mov|webm|mkv)$/i, ".jpg")
+          : "");
+      const payload = {
+        video_id: item.id,
+        playback_url: playbackUri,
+        thumbnail: thumb,
+        creator_username: item.creator?.username || "tixo",
+        creator_avatar: item.creator?.avatar || item.creator?.avatar_url || "",
+        caption: item.caption || "",
+      };
+      for (const uid of selectedFriends) {
+        const dmRes = await api.getOrCreateDM(uid);
+        await api.sendMessage(
+          dmRes.data.id,
+          `Reel by @${payload.creator_username}`,
+          "reel",
+          payload
+        );
+      }
+      setShareOpen(false);
+      setSelectedFriends([]);
+      Alert.alert("Sent!", `Reel sent to ${selectedFriends.length} friend(s) in Messages.`);
+    } catch {
+      Alert.alert("Error", "Could not send reel.");
+    } finally {
+      setSendingReel(false);
+    }
+  };
   const [sharesCount, setSharesCount] = useState(item.shares_count || 0);
 
   const hostBase = API_BASE_URL.replace("/api/v1", "");
@@ -363,7 +417,7 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
           <Text style={styles.count}>{repostsCount}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => setShareOpen(true)} style={styles.actionBtn}>
+        <TouchableOpacity onPress={openShareSheet} style={styles.actionBtn}>
           <TixoIcon name="share" size={25} color="#FFFFFF" />
           <Text style={styles.count}>{sharesCount}</Text>
         </TouchableOpacity>
@@ -384,25 +438,99 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
 
       {/* Share & Watermark Download Modal */}
       <Modal visible={shareOpen} transparent animationType="slide" onRequestClose={() => setShareOpen(false)}>
-        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={() => setShareOpen(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Share & Download Reel</Text>
-            <Text style={{ color: "#94A3B8", fontSize: 12, marginBottom: 14 }}>
-              Video par Tixo logo aur @{item.creator?.username} watermark ke saath save ya share karein.
-            </Text>
-            <TouchableOpacity onPress={handleShareAnywhere} style={styles.moreRow}>
-              <TixoIcon name="share" size={20} color="#EC4899" />
-              <Text style={styles.moreText}>Share to WhatsApp, Instagram & Apps</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleDownloadWatermarked} style={styles.moreRow}>
-              <TixoIcon name="download" size={20} color="#10B981" />
-              <Text style={styles.moreText}>Download with Tixo @{item.creator?.username} Watermark</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setShareOpen(false)} style={{ marginTop: 10, alignSelf: "center" }}>
-              <Text style={{ color: "#94A3B8", fontWeight: "700" }}>Cancel</Text>
-            </TouchableOpacity>
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setShareOpen(false)} />
+          <View style={[styles.modalCard, { backgroundColor: "#18181B", maxHeight: "76%", paddingHorizontal: 14, paddingTop: 10 }]}>
+            <View style={{ width: 38, height: 4, borderRadius: 2, backgroundColor: "#52525B", alignSelf: "center", marginBottom: 10 }} />
+            <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#27272A", borderRadius: 12, paddingHorizontal: 12, marginBottom: 14 }}>
+              <TixoIcon name="search" size={16} color="#A1A1AA" />
+              <TextInput
+                value={shareSearch}
+                onChangeText={setShareSearch}
+                placeholder="Search friends to send reel..."
+                placeholderTextColor="#A1A1AA"
+                style={{ flex: 1, color: "#fff", paddingVertical: 8, marginLeft: 8 }}
+              />
+            </View>
+
+            <ScrollView style={{ maxHeight: 240 }} showsVerticalScrollIndicator={false}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-start" }}>
+                {shareFriends
+                  .filter((f) => !shareSearch.trim() || (f.username || "").toLowerCase().includes(shareSearch.trim().toLowerCase()))
+                  .slice(0, 12)
+                  .map((f) => {
+                    const picked = selectedFriends.includes(f.id);
+                    const av = f.avatar || f.avatar_url;
+                    return (
+                      <TouchableOpacity
+                        key={f.id}
+                        onPress={() =>
+                          setSelectedFriends((prev) =>
+                            picked ? prev.filter((id) => id !== f.id) : [...prev, f.id]
+                          )
+                        }
+                        style={{ width: "33.3%", alignItems: "center", marginBottom: 14 }}
+                      >
+                        <View style={{ width: 60, height: 60, borderRadius: 30, borderWidth: picked ? 3 : 0, borderColor: "#EC4899", padding: picked ? 2 : 0, position: "relative" }}>
+                          {av ? (
+                            <Image source={{ uri: av }} style={{ width: "100%", height: "100%", borderRadius: 28 }} />
+                          ) : (
+                            <View style={{ width: "100%", height: "100%", borderRadius: 28, backgroundColor: "#334155", alignItems: "center", justifyContent: "center" }}>
+                              <Text style={{ color: "#fff", fontWeight: "800", fontSize: 20 }}>{(f.username || "T")[0].toUpperCase()}</Text>
+                            </View>
+                          )}
+                          {picked && (
+                            <View style={{ position: "absolute", bottom: -2, right: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: "#EC4899", alignItems: "center", justifyContent: "center" }}>
+                              <TixoIcon name="check" size={12} color="#fff" />
+                            </View>
+                          )}
+                        </View>
+                        <Text numberOfLines={1} style={{ color: "#E4E4E7", fontSize: 11.5, fontWeight: "600", marginTop: 5, maxWidth: 86 }}>
+                          {f.full_name || `@${f.username}`}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+              </View>
+              {shareFriends.length === 0 && (
+                <Text style={{ color: "#94A3B8", textAlign: "center", marginVertical: 20 }}>Login to send reels to friends.</Text>
+              )}
+            </ScrollView>
+
+            {selectedFriends.length > 0 && (
+              <TouchableOpacity
+                onPress={sendReelToFriends}
+                disabled={sendingReel}
+                style={{ backgroundColor: "#EC4899", paddingVertical: 12, borderRadius: 12, alignItems: "center", marginBottom: 12 }}
+              >
+                <Text style={{ color: "#fff", fontWeight: "800", fontSize: 14 }}>
+                  {sendingReel ? "Sending..." : `Send to ${selectedFriends.length} Friend${selectedFriends.length > 1 ? "s" : ""}`}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <View style={{ flexDirection: "row", justifyContent: "space-around", borderTopWidth: 0.5, borderTopColor: "#27272A", paddingTop: 12 }}>
+              <TouchableOpacity onPress={handleShareAnywhere} style={{ alignItems: "center" }}>
+                <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: "#22C55E", alignItems: "center", justifyContent: "center" }}>
+                  <TixoIcon name="send" size={20} color="#fff" />
+                </View>
+                <Text style={{ color: "#E4E4E7", fontSize: 11, marginTop: 5 }}>WhatsApp</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleDownloadWatermarked} style={{ alignItems: "center" }}>
+                <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: "#3B82F6", alignItems: "center", justifyContent: "center" }}>
+                  <TixoIcon name="download" size={20} color="#fff" />
+                </View>
+                <Text style={{ color: "#E4E4E7", fontSize: 11, marginTop: 5 }}>Download</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleShareAnywhere} style={{ alignItems: "center" }}>
+                <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" }}>
+                  <TixoIcon name="share" size={20} color="#fff" />
+                </View>
+                <Text style={{ color: "#E4E4E7", fontSize: 11, marginTop: 5 }}>Share</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
       {/* More Options Modal */}
