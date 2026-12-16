@@ -336,7 +336,7 @@ export const ProfileScreen: React.FC = () => {
       {/* FULL-SCREEN REEL PLAYER MODAL WITH DELETE */}
       <Modal visible={!!selectedReel} animationType="slide" onRequestClose={() => setSelectedReel(null)}>
         <View style={{ flex: 1, backgroundColor: "#000" }}>
-          {selectedReel ? <VideoCard item={selectedReel} isActive={true} onRefresh={loadProfile} /> : null}
+          {selectedReel ? <VideoCard item={selectedReel} isActive={true} currentUserId={me?.id} onRefresh={loadProfile} /> : null}
           <View style={styles.reelModalTopBar}>
             <TouchableOpacity onPress={() => setSelectedReel(null)} style={styles.reelModalBtn}>
               <TixoIcon name="back" size={22} color="#fff" />

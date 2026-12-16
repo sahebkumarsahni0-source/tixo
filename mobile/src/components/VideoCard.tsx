@@ -1,4 +1,4 @@
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import React, { useState } from "react";
 import {
   Alert,
@@ -25,6 +25,7 @@ const { height, width } = Dimensions.get("window");
 interface Props {
   item: any;
   isActive: boolean;
+  currentUserId?: string;
   onRefresh?: () => void;
 }
 
@@ -36,8 +37,10 @@ const FILTER_TINTS: Record<string, string> = {
   bw: "rgba(15, 23, 42, 0.35)",
 };
 
-export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
+export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRefresh }) => {
   const nav = useNavigation<any>();
+  const isFocused = useIsFocused();
+  const shouldPlay = isActive && isFocused;
   const { isAuthed, openPhoneLogin } = useAuth();
   const [liked, setLiked] = useState(!!item.is_liked);
   const [likesCount, setLikesCount] = useState(item.likes_count || 0);
@@ -56,15 +59,22 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
   const [sharesCount, setSharesCount] = useState(item.shares_count || 0);
 
   const hostBase = API_BASE_URL.replace("/api/v1", "");
+  const isOwnReel = !!currentUserId && currentUserId === item.creator?.id;
   const musicAudioUri = item.music?.audio_stream_url || item.music?.audio_url || "";
   const handleUseAudio = () => {
     if (!item.music) return;
     if (!isAuthed) return openPhoneLogin();
     nav.navigate("Upload", { preselectedMusic: item.music });
   };
-  const videoUri = item.playback_url?.startsWith("http")
+  const rawVideoUri = item.playback_url?.startsWith("http")
     ? item.playback_url
     : `${hostBase}${item.playback_url || ""}`;
+  const videoUri = rawVideoUri.includes("res.cloudinary.com") && rawVideoUri.includes("/video/upload/") && !rawVideoUri.includes("q_auto")
+    ? rawVideoUri.replace("/video/upload/", "/video/upload/q_auto,vc_auto/")
+    : rawVideoUri;
+  const posterUri = item.thumbnail
+    ? (item.thumbnail.startsWith("http") ? item.thumbnail : `${hostBase}${item.thumbnail}`)
+    : (rawVideoUri.includes("res.cloudinary.com") ? rawVideoUri.replace(/\.(mp4|mov|webm|mkv)(\?.*)?$/i, ".jpg") : "");
   const avatarUri = item.creator?.avatar?.startsWith("http")
     ? item.creator.avatar
     : item.creator?.avatar
@@ -201,10 +211,19 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
           source={{ uri: videoUri }}
           style={styles.video}
           resizeMode="cover"
+          poster={posterUri || undefined}
+          posterResizeMode="cover"
           repeat
-          paused={!isActive}
+          paused={!shouldPlay}
           muted={!!item.mute_original_audio}
           mixWithOthers="mix"
+          automaticallyWaitsToMinimizeStalling
+          bufferConfig={{
+            minBufferMs: 1500,
+            maxBufferMs: 5000,
+            bufferForPlaybackMs: 500,
+            bufferForPlaybackAfterRebufferMs: 1000,
+          }}
         />
       ) : null}
       {musicAudioUri ? (
@@ -212,7 +231,7 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
           source={{ uri: musicAudioUri }}
           style={{ width: 0, height: 0 }}
           repeat
-          paused={!isActive}
+          paused={!shouldPlay}
           mixWithOthers="mix"
           ignoreSilentSwitch="ignore"
         />
@@ -239,12 +258,14 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
             {item.creator?.username || "creator"}
           </Text>
           <BlueTickBadge visible={item.creator?.is_verified_blue_tick} tier={item.creator?.verification_tier} />
-          <TouchableOpacity
-            onPress={handleFollow}
-            style={[styles.followBtn, following && styles.followingBtn]}
-          >
-            <Text style={styles.followText}>{following ? "Following" : "Follow"}</Text>
-          </TouchableOpacity>
+          {!isOwnReel ? (
+            <TouchableOpacity
+              onPress={handleFollow}
+              style={[styles.followBtn, following && styles.followingBtn]}
+            >
+              <Text style={styles.followText}>{following ? "Following" : "Follow"}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         {!!item.caption && (
@@ -278,7 +299,7 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, onRefresh }) => {
               </Text>
             </View>
           )}
-          {!following && (
+          {!isOwnReel && !following && (
             <View style={styles.railPlusBadge}>
               <TixoIcon name="plus" size={11} color="#000" strokeWidth={3} />
             </View>

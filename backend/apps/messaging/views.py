@@ -39,6 +39,7 @@ class ChatRoomSerializer(serializers.ModelSerializer):
             "id": str(msg.id),
             "text": msg.text,
             "sender_id": str(msg.sender_id),
+            "is_read": bool(msg.is_read),
             "created_at": msg.created_at.isoformat(),
         }
 

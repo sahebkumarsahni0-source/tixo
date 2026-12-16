@@ -1,5 +1,5 @@
-import { useNavigation, useRoute } from "@react-navigation/native";
-import React, { useEffect, useState } from "react";
+import { useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,8 +14,14 @@ import {
   View,
 } from "react-native";
 import DocumentPicker from "react-native-document-picker";
-import { launchCamera, launchImageLibrary } from "react-native-image-picker";
+import { launchImageLibrary } from "react-native-image-picker";
 import Video from "react-native-video";
+import {
+  Camera,
+  useCameraDevice,
+  useCameraPermission,
+  useMicrophonePermission,
+} from "react-native-vision-camera";
 import { useAppTheme, useAuth } from "../../App";
 import { TixoIcon } from "../components/TixoIcon";
 import { api, uploadFileToCloudinary } from "../services/api";
@@ -28,11 +34,14 @@ const FILTERS = [
   { key: "bw", label: "B&W", tint: "rgba(15, 23, 42, 0.45)" },
 ];
 
+const DURATIONS = [15, 30, 60];
+
 export const UploadScreen: React.FC = () => {
   const { theme } = useAppTheme();
   const { isAuthed, openPhoneLogin } = useAuth();
   const nav = useNavigation<any>();
   const route = useRoute<any>();
+  const isFocused = useIsFocused();
 
   const [step, setStep] = useState<"camera" | "edit" | "details">("camera");
   const [videoAsset, setVideoAsset] = useState<{ uri: string; name: string; type: string; duration?: number } | null>(null);
@@ -46,12 +55,53 @@ export const UploadScreen: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
 
+  // Live Camera States (Instagram Reels style)
+  const cameraRef = useRef<Camera>(null);
+  const [cameraPosition, setCameraPosition] = useState<"front" | "back">("front");
+  const [flashOn, setFlashOn] = useState(false);
+  const [maxDuration, setMaxDuration] = useState(15);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const timerRef = useRef<any>(null);
+
+  const device = useCameraDevice(cameraPosition);
+  const { hasPermission: hasCam, requestPermission: reqCam } = useCameraPermission();
+  const { hasPermission: hasMic, requestPermission: reqMic } = useMicrophonePermission();
+
   // Music Picker Modal State
   const [musicModalOpen, setMusicModalOpen] = useState(false);
   const [musicTab, setMusicTab] = useState<"foryou" | "trending" | "saved" | "original">("foryou");
   const [musicQuery, setMusicQuery] = useState("");
   const [musicResults, setMusicResults] = useState<any[]>([]);
   const [musicLoading, setMusicLoading] = useState(false);
+  const [previewTrack, setPreviewTrack] = useState<any>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+
+  useEffect(() => {
+    reqCam().catch(() => {});
+    reqMic().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (route.params?.preselectedMusic) {
+      setSelectedMusic(route.params.preselectedMusic);
+      setIsSongPlaying(true);
+    }
+  }, [route.params?.preselectedMusic]);
+
+  // Stop all audio when leaving UploadScreen or switching tabs
+  useEffect(() => {
+    if (!isFocused) {
+      setIsSongPlaying(false);
+      setPreviewPlaying(false);
+    }
+  }, [isFocused]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, []);
 
   const loadMusic = async (q = musicQuery, t = musicTab) => {
     setMusicLoading(true);
@@ -65,42 +115,96 @@ export const UploadScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    if (route.params?.preselectedMusic) {
-      setSelectedMusic(route.params.preselectedMusic);
-      setIsSongPlaying(true);
-    }
-  }, [route.params?.preselectedMusic]);
-
-  useEffect(() => {
     if (musicModalOpen) {
       loadMusic(musicQuery, musicTab);
+    } else {
+      setPreviewPlaying(false);
     }
   }, [musicModalOpen, musicTab]);
 
-  const openCamera = async () => {
+  const stopRecordingTimer = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  const toggleRecord = async () => {
     if (!isAuthed) return openPhoneLogin();
+
+    if (isRecording) {
+      stopRecordingTimer();
+      setIsSongPlaying(false);
+      try {
+        await cameraRef.current?.stopRecording();
+      } catch {
+        setIsRecording(false);
+      }
+      return;
+    }
+
+    const camOk = hasCam || (await reqCam());
+    const micOk = hasMic || (await reqMic());
+    if (!camOk) {
+      Alert.alert("Camera Permission", "Reel shoot karne ke liye Camera permission allow karein.");
+      return;
+    }
+    if (!cameraRef.current || !device) {
+      Alert.alert("Camera Ready Nahi Hai", "Thoda wait karein ya Gallery se video select karein.");
+      return;
+    }
+
+    setIsRecording(true);
+    setRecordSeconds(0);
     if (selectedMusic?.audio_stream_url || selectedMusic?.audio_url) {
       setIsSongPlaying(true);
     }
+
+    timerRef.current = setInterval(() => {
+      setRecordSeconds((prev) => {
+        if (prev + 1 >= maxDuration) {
+          stopRecordingTimer();
+          setIsSongPlaying(false);
+          cameraRef.current?.stopRecording().catch(() => {});
+          return maxDuration;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+
     try {
-      const res = await launchCamera({ mediaType: "video", videoQuality: "high", durationLimit: 60 });
-      const asset = res.assets?.[0];
-      if (asset?.uri) {
-        setVideoAsset({
-          uri: asset.uri,
-          name: asset.fileName || "camera_reel.mp4",
-          type: asset.type || "video/mp4",
-          duration: asset.duration || 15,
-        });
-        setStep("edit");
-      }
+      cameraRef.current.startRecording({
+        flash: flashOn && cameraPosition === "back" ? "on" : "off",
+        onRecordingFinished: (video) => {
+          stopRecordingTimer();
+          setIsRecording(false);
+          setIsSongPlaying(false);
+          const uri = video.path.startsWith("file://") ? video.path : `file://${video.path}`;
+          setVideoAsset({
+            uri,
+            name: "tixo_camera_reel.mp4",
+            type: "video/mp4",
+            duration: Math.max(1, Math.round(video.duration || recordSeconds || 10)),
+          });
+          setStep("edit");
+        },
+        onRecordingError: (err) => {
+          stopRecordingTimer();
+          setIsRecording(false);
+          setIsSongPlaying(false);
+          Alert.alert("Recording Error", err?.message || "Video record nahi ho paya.");
+        },
+      });
     } catch {
-      Alert.alert("Camera", "Could not open camera. Try choosing from Gallery.");
+      stopRecordingTimer();
+      setIsRecording(false);
+      setIsSongPlaying(false);
     }
   };
 
   const openGallery = async () => {
     if (!isAuthed) return openPhoneLogin();
+    setIsSongPlaying(false);
     try {
       const res = await launchImageLibrary({ mediaType: "video" });
       const asset = res.assets?.[0];
@@ -159,6 +263,8 @@ export const UploadScreen: React.FC = () => {
     if (!isAuthed) return openPhoneLogin();
     if (!videoAsset) return Alert.alert("No Video", "Please record or pick a video first.");
 
+    setIsSongPlaying(false);
+    setPreviewPlaying(false);
     setUploading(true);
     setUploadStatus("Checking upload server...");
     try {
@@ -199,7 +305,6 @@ export const UploadScreen: React.FC = () => {
         });
         Alert.alert("Published!", `Reel status: ${res.data.moderation?.status || "approved"}`);
       } else {
-        // Fallback direct upload for small clips when Cloudinary is not configured yet
         setUploadStatus("Uploading video...");
         const form = new FormData();
         form.append("video_file", {
@@ -230,7 +335,7 @@ export const UploadScreen: React.FC = () => {
     } catch (e: any) {
       Alert.alert(
         "Upload Failed",
-        e?.response?.data?.detail || e?.message || "Could not upload video. Large videos need Cloudinary configured."
+        e?.response?.data?.detail || e?.message || "Could not upload video."
       );
     } finally {
       setUploading(false);
@@ -238,68 +343,144 @@ export const UploadScreen: React.FC = () => {
     }
   };
 
-  // STEP 1: CAMERA + SIDE GALLERY
+  const activeFilterTint = FILTERS.find((f) => f.key === selectedFilter)?.tint || "transparent";
+
+  // STEP 1: INSTAGRAM-STYLE LIVE REELS CAMERA + SIDE GALLERY + MUSIC
   if (step === "camera") {
     return (
       <View style={styles.cameraContainer}>
-        <View style={styles.cameraTopBar}>
-          <TouchableOpacity onPress={() => nav.goBack()} style={styles.camIconBtn}>
-            <TixoIcon name="close" size={22} color="#fff" />
-          </TouchableOpacity>
-          <Text style={styles.camTitle}>Create Reel</Text>
-          <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={styles.addSoundPill}>
-            <TixoIcon name="music" size={14} color="#fff" />
-            <Text style={styles.addSoundText}>{selectedMusic ? selectedMusic.title : "Add sound"}</Text>
-          </TouchableOpacity>
-        </View>
+        {/* Live Camera Preview */}
+        {device && hasCam ? (
+          <Camera
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            device={device}
+            isActive={isFocused && step === "camera"}
+            video
+            audio={hasMic}
+            torch={flashOn && cameraPosition === "back" ? "on" : "off"}
+          />
+        ) : (
+          <View style={[StyleSheet.absoluteFill, styles.camFallback]}>
+            <TixoIcon name="camera" size={52} color="#64748B" />
+            <Text style={styles.camHintTitle}>Camera Permission Required</Text>
+            <TouchableOpacity onPress={reqCam} style={styles.permBtn}>
+              <Text style={{ color: "#fff", fontWeight: "700" }}>Allow Camera</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
+        {activeFilterTint !== "transparent" && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { backgroundColor: activeFilterTint }]} />
+        )}
+
+        {/* Hidden Song Player for Shooting with Music */}
         {(selectedMusic?.audio_stream_url || selectedMusic?.audio_url) ? (
           <Video
             source={{ uri: selectedMusic.audio_stream_url || selectedMusic.audio_url }}
             style={{ width: 0, height: 0 }}
             repeat
-            paused={!isSongPlaying}
+            paused={!isFocused || !isSongPlaying}
             mixWithOthers="mix"
             disableFocus
             ignoreSilentSwitch="ignore"
           />
         ) : null}
 
-        <View style={styles.cameraPreviewBox}>
-          <TixoIcon name="camera" size={56} color="#64748B" />
-          <Text style={styles.camHintTitle}>Tap Record to open Camera</Text>
-          <Text style={styles.camHintSub}>Or pick a video from your Gallery below</Text>
-          {selectedMusic ? (
-            <TouchableOpacity
-              onPress={() => setIsSongPlaying((p) => !p)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 18, backgroundColor: "rgba(236,72,153,0.22)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 }}
-            >
-              <TixoIcon name="music" size={16} color="#EC4899" />
-              <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>
-                {isSongPlaying ? "Playing: " : "Tap to Play: "}{selectedMusic.title}
-              </Text>
+        {/* Top Bar: Close, Flash, Speed, Timer */}
+        <View style={styles.cameraTopBar}>
+          <TouchableOpacity
+            onPress={() => {
+              setIsSongPlaying(false);
+              nav.goBack();
+            }}
+            style={styles.camIconBtn}
+          >
+            <TixoIcon name="close" size={22} color="#fff" />
+          </TouchableOpacity>
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <TouchableOpacity onPress={() => setFlashOn((f) => !f)} style={[styles.camIconBtn, flashOn && { backgroundColor: "#F59E0B" }]}>
+              <TixoIcon name="flash" size={18} color="#fff" />
             </TouchableOpacity>
-          ) : null}
+            <TouchableOpacity
+              onPress={() => setMaxDuration((d) => DURATIONS[(DURATIONS.indexOf(d) + 1) % DURATIONS.length])}
+              style={styles.durationPill}
+            >
+              <Text style={styles.durationText}>{isRecording ? `${recordSeconds}s / ${maxDuration}s` : `${maxDuration}s`}</Text>
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            onPress={() => {
+              if (selectedMusic) {
+                setIsSongPlaying((p) => !p);
+              } else {
+                setMusicModalOpen(true);
+              }
+            }}
+            style={styles.addSoundPill}
+          >
+            <TixoIcon name={isSongPlaying ? "pause" : "music"} size={14} color="#fff" />
+            <Text style={styles.addSoundText} numberOfLines={1}>
+              {selectedMusic ? selectedMusic.title : "Add sound"}
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        <View style={styles.cameraBottomBar}>
-          <TouchableOpacity onPress={openGallery} style={styles.sideGalleryBtn}>
-            <View style={styles.sideGalleryBox}>
-              <TixoIcon name="gallery" size={24} color="#fff" />
-            </View>
-            <Text style={styles.sideLabel}>Gallery</Text>
+        {/* Left Vertical Instagram-Style Rail */}
+        <View style={styles.leftRail}>
+          <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={styles.railBtn}>
+            <TixoIcon name="music" size={22} color="#fff" />
+            <Text style={styles.railLabel}>Music</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              const idx = FILTERS.findIndex((f) => f.key === selectedFilter);
+              setSelectedFilter(FILTERS[(idx + 1) % FILTERS.length].key);
+            }}
+            style={styles.railBtn}
+          >
+            <TixoIcon name="filter" size={22} color="#fff" />
+            <Text style={styles.railLabel}>{FILTERS.find((f) => f.key === selectedFilter)?.label}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setMaxDuration((d) => DURATIONS[(DURATIONS.indexOf(d) + 1) % DURATIONS.length])}
+            style={styles.railBtn}
+          >
+            <Text style={{ color: "#fff", fontWeight: "900", fontSize: 15 }}>{maxDuration}</Text>
+            <Text style={styles.railLabel}>Timer</Text>
+          </TouchableOpacity>
+        </View>
 
-          <TouchableOpacity onPress={openCamera} style={styles.recordOuter}>
-            <View style={styles.recordInner} />
-          </TouchableOpacity>
+        {/* Bottom Bar: Gallery, Record Button, Camera Flip */}
+        <View style={styles.cameraBottomWrap}>
+          <View style={styles.cameraBottomBar}>
+            <TouchableOpacity onPress={openGallery} style={styles.sideGalleryBtn}>
+              <View style={styles.sideGalleryBox}>
+                <TixoIcon name="gallery" size={24} color="#fff" />
+              </View>
+              <Text style={styles.sideLabel}>Gallery</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={styles.sideGalleryBtn}>
-            <View style={styles.sideGalleryBox}>
-              <TixoIcon name="music" size={22} color="#fff" />
-            </View>
-            <Text style={styles.sideLabel}>Music</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              onPress={toggleRecord}
+              style={[styles.recordOuter, isRecording && { borderColor: "#EF4444" }]}
+            >
+              <View style={[styles.recordInner, isRecording && styles.recordInnerActive]} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setCameraPosition((p) => (p === "front" ? "back" : "front"))}
+              style={styles.sideGalleryBtn}
+            >
+              <View style={styles.sideGalleryBox}>
+                <TixoIcon name="flip" size={22} color="#fff" />
+              </View>
+              <Text style={styles.sideLabel}>Flip</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.reelModeTag}>{isRecording ? "RECORDING..." : "REEL"}</Text>
         </View>
 
         {renderMusicModal()}
@@ -328,6 +509,7 @@ export const UploadScreen: React.FC = () => {
             style={StyleSheet.absoluteFillObject}
             resizeMode="cover"
             repeat
+            paused={!isFocused || step !== "edit"}
             muted={muteOriginalAudio}
             mixWithOthers="mix"
           />
@@ -336,7 +518,7 @@ export const UploadScreen: React.FC = () => {
               source={{ uri: selectedMusic.audio_stream_url || selectedMusic.audio_url }}
               style={{ width: 0, height: 0 }}
               repeat
-              paused={false}
+              paused={!isFocused || step !== "edit"}
               mixWithOthers="mix"
               disableFocus
               ignoreSilentSwitch="ignore"
@@ -375,14 +557,32 @@ export const UploadScreen: React.FC = () => {
   }
 
   function renderMusicModal() {
+    const previewUri = previewTrack?.audio_stream_url || previewTrack?.audio_url || "";
     return (
-      <Modal visible={musicModalOpen} transparent animationType="slide">
+      <Modal visible={musicModalOpen} transparent animationType="slide" onRequestClose={() => setMusicModalOpen(false)}>
         <View style={styles.musicBackdrop}>
           <View style={styles.musicSheet}>
+            {previewUri ? (
+              <Video
+                source={{ uri: previewUri }}
+                style={{ width: 0, height: 0 }}
+                repeat
+                paused={!musicModalOpen || !previewPlaying}
+                mixWithOthers="mix"
+                disableFocus
+                ignoreSilentSwitch="ignore"
+              />
+            ) : null}
+
             <View style={styles.dragHandle} />
             <View style={styles.musicHeaderRow}>
               <Text style={styles.musicSheetTitle}>Select Music</Text>
-              <TouchableOpacity onPress={() => setMusicModalOpen(false)}>
+              <TouchableOpacity
+                onPress={() => {
+                  setPreviewPlaying(false);
+                  setMusicModalOpen(false);
+                }}
+              >
                 <TixoIcon name="close" size={22} color="#94A3B8" />
               </TouchableOpacity>
             </View>
@@ -408,48 +608,93 @@ export const UploadScreen: React.FC = () => {
                   <TouchableOpacity
                     key={t}
                     onPress={() => setMusicTab(t)}
-                    style={[styles.musicTabPill, active && styles.musicTabPillActive]}
+                    style={[styles.musicTabChip, active && styles.musicTabChipActive]}
                   >
-                    <Text style={[styles.musicTabText, active && { color: "#000" }]}>{label}</Text>
+                    <Text style={[styles.musicTabText, active && { color: "#09090B" }]}>{label}</Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
 
             {musicLoading ? (
-              <ActivityIndicator color="#EC4899" style={{ marginTop: 28 }} />
+              <ActivityIndicator color="#EC4899" style={{ marginVertical: 30 }} />
             ) : (
-              <ScrollView style={{ flex: 1 }}>
-                {musicResults.map((track, idx) => (
-                  <View key={track.external_id || track.id || idx} style={styles.songRow}>
-                    <TouchableOpacity
-                      style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12 }}
-                      onPress={() => {
-                        setSelectedMusic(track);
-                        setMusicModalOpen(false);
-                      }}
-                    >
-                      {track.cover_url ? (
-                        <Image source={{ uri: track.cover_url }} style={styles.songCover} />
-                      ) : (
-                        <View style={[styles.songCover, { backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" }]}>
-                          <TixoIcon name="music" size={18} color="#EC4899" />
+              <ScrollView style={{ maxHeight: 360 }}>
+                {musicResults.map((track, i) => {
+                  const isSelected =
+                    (selectedMusic?.external_id && selectedMusic.external_id === track.external_id) ||
+                    (selectedMusic?.id && selectedMusic.id === track.id);
+                  const isThisPreview =
+                    previewPlaying &&
+                    ((previewTrack?.external_id && previewTrack.external_id === track.external_id) ||
+                      (previewTrack?.id && previewTrack.id === track.id) ||
+                      previewTrack?.title === track.title);
+                  return (
+                    <View key={`${track.external_id || track.id || i}`} style={styles.trackRow}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          if (isThisPreview) {
+                            setPreviewPlaying(false);
+                          } else {
+                            setPreviewTrack(track);
+                            setPreviewPlaying(true);
+                          }
+                        }}
+                        style={styles.trackPlayWrap}
+                      >
+                        {track.cover_url ? (
+                          <Image source={{ uri: track.cover_url }} style={styles.trackCover} />
+                        ) : (
+                          <View style={[styles.trackCover, { backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" }]}>
+                            <TixoIcon name="music" size={18} color="#EC4899" />
+                          </View>
+                        )}
+                        <View style={styles.playOverlayBadge}>
+                          <TixoIcon name={isThisPreview ? "pause" : "play"} size={12} color="#fff" />
                         </View>
-                      )}
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.songTitle} numberOfLines={1}>{track.title}</Text>
-                        <Text style={styles.songArtist} numberOfLines={1}>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={{ flex: 1 }}
+                        onPress={() => {
+                          setPreviewPlaying(false);
+                          setSelectedMusic(track);
+                          setIsSongPlaying(true);
+                          setMusicModalOpen(false);
+                        }}
+                      >
+                        <Text style={[styles.trackTitle, isSelected && { color: "#EC4899" }]} numberOfLines={1}>
+                          {track.title}
+                        </Text>
+                        <Text style={styles.trackArtist} numberOfLines={1}>
                           {track.artist} • {formatDuration(track.duration_seconds)}
                         </Text>
-                      </View>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => handleToggleSaveMusic(track)} style={{ padding: 6 }}>
-                      <TixoIcon name={track.is_saved ? "bookmark-filled" : "bookmark"} size={20} color={track.is_saved ? "#EC4899" : "#CBD5E1"} />
-                    </TouchableOpacity>
-                  </View>
-                ))}
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => {
+                          setPreviewPlaying(false);
+                          setSelectedMusic(track);
+                          setIsSongPlaying(true);
+                          setMusicModalOpen(false);
+                        }}
+                        style={styles.useSongBtn}
+                      >
+                        <Text style={{ color: "#fff", fontSize: 11, fontWeight: "800" }}>Use</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity onPress={() => handleToggleSaveMusic(track)} style={{ padding: 6 }}>
+                        <TixoIcon
+                          name={track.is_saved ? "bookmark-filled" : "bookmark"}
+                          size={19}
+                          color={track.is_saved ? "#EC4899" : "#E2E8F0"}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
                 {musicResults.length === 0 && (
-                  <Text style={{ color: "#94A3B8", textAlign: "center", marginTop: 30 }}>No songs found. Try another search!</Text>
+                  <Text style={{ color: "#94A3B8", textAlign: "center", marginVertical: 26 }}>No songs found.</Text>
                 )}
               </ScrollView>
             )}
@@ -459,159 +704,259 @@ export const UploadScreen: React.FC = () => {
     );
   }
 
-  // STEP 3: NEW REEL DETAILS (matching 1000019770.png)
+  // STEP 3: NEW REEL DETAILS
   return (
-    <View style={[styles.detailsRoot, { backgroundColor: theme.bg }]}>
-      <View style={[styles.detailsHeader, { borderBottomColor: theme.border }]}>
+    <ScrollView style={[styles.detailsContainer, { backgroundColor: theme.bg }]} contentContainerStyle={{ paddingBottom: 40 }}>
+      <View style={styles.detailsHeader}>
         <TouchableOpacity onPress={() => setStep("edit")}>
           <TixoIcon name="back" size={24} color={theme.text} />
         </TouchableOpacity>
-        <Text style={[styles.detailsHeaderTitle, { color: theme.text }]}>New reel</Text>
+        <Text style={[styles.detailsTitle, { color: theme.text }]}>New reel</Text>
         <View style={{ width: 24 }} />
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
-        <View style={styles.previewCard}>
-          {videoAsset ? (
-            <Video source={{ uri: videoAsset.uri }} style={styles.previewVideo} resizeMode="cover" muted repeat />
-          ) : null}
-          <View style={styles.previewBadge}>
-            <Text style={styles.previewBadgeText}>Preview</Text>
+      {videoAsset && (
+        <View style={styles.previewBox}>
+          <Video
+            source={{ uri: videoAsset.uri }}
+            style={StyleSheet.absoluteFillObject}
+            resizeMode="cover"
+            repeat
+            muted
+          />
+          <View style={styles.previewTag}>
+            <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>Preview</Text>
           </View>
-          <TouchableOpacity onPress={() => setStep("edit")} style={styles.editCoverBadge}>
-            <Text style={styles.previewBadgeText}>Edit cover</Text>
-          </TouchableOpacity>
         </View>
+      )}
 
+      <TextInput
+        value={caption}
+        onChangeText={setCaption}
+        placeholder="Write a caption and add hashtags... #tixo #trending"
+        placeholderTextColor={theme.subtext}
+        multiline
+        style={[styles.captionInput, { color: theme.text, borderColor: theme.border }]}
+      />
+
+      <View style={[styles.detailRow, { borderColor: theme.border }]}>
+        <TixoIcon name="tag" size={20} color={theme.text} />
         <TextInput
-          value={caption}
-          onChangeText={setCaption}
-          placeholder="Write a caption and add hashtags..."
+          value={taggedPeople}
+          onChangeText={setTaggedPeople}
+          placeholder="Tag people (e.g. @rahul)"
           placeholderTextColor={theme.subtext}
-          multiline
-          style={[styles.captionInput, { color: theme.text }]}
+          style={{ flex: 1, color: theme.text }}
         />
-
-        <View style={styles.quickChipsRow}>
-          <TouchableOpacity onPress={() => setCaption((c) => `${c} #tixo #trending`.trim())} style={[styles.quickChip, { backgroundColor: theme.card }]}>
-            <Text style={{ color: theme.text, fontWeight: "600", fontSize: 12 }}># Hashtags</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setCaption((c) => `${c} [Poll: Yes / No]`.trim())} style={[styles.quickChip, { backgroundColor: theme.card }]}>
-            <Text style={{ color: theme.text, fontWeight: "600", fontSize: 12 }}>Poll</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setCaption((c) => `${c} Comment your thoughts!`.trim())} style={[styles.quickChip, { backgroundColor: theme.card }]}>
-            <Text style={{ color: theme.text, fontWeight: "600", fontSize: 12 }}>Prompt</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={[styles.optionRow, { borderColor: theme.border }]}>
-          <TixoIcon name="tag" size={20} color={theme.text} />
-          <TextInput
-            value={taggedPeople}
-            onChangeText={setTaggedPeople}
-            placeholder="Tag people (@username)"
-            placeholderTextColor={theme.subtext}
-            style={[styles.optionInput, { color: theme.text }]}
-          />
-        </View>
-
-        <View style={[styles.optionRow, { borderColor: theme.border }]}>
-          <TixoIcon name="location" size={20} color={theme.text} />
-          <TextInput
-            value={location}
-            onChangeText={setLocation}
-            placeholder="Add location"
-            placeholderTextColor={theme.subtext}
-            style={[styles.optionInput, { color: theme.text }]}
-          />
-        </View>
-
-        <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={[styles.optionRow, { borderColor: theme.border }]}>
-          <TixoIcon name="music" size={20} color={theme.text} />
-          <Text style={{ flex: 1, color: selectedMusic ? "#EC4899" : theme.text, fontWeight: "600", fontSize: 15 }}>
-            {selectedMusic ? `${selectedMusic.title} - ${selectedMusic.artist}` : "Add music"}
-          </Text>
-          <TixoIcon name="play" size={14} color={theme.subtext} />
-        </TouchableOpacity>
-
-        {uploading && (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14 }}>
-            <ActivityIndicator color="#EC4899" />
-            <Text style={{ color: theme.subtext, fontWeight: "600" }}>{uploadStatus}</Text>
-          </View>
-        )}
-      </ScrollView>
-
-      <View style={[styles.detailsFooter, { borderTopColor: theme.border }]}>
-        <TouchableOpacity
-          onPress={() => Alert.alert("Draft Saved", "Your reel draft is ready to publish anytime.")}
-          style={[styles.draftBtn, { backgroundColor: theme.card }]}
-        >
-          <Text style={{ color: theme.text, fontWeight: "700" }}>Save Draft</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={publishReel} disabled={uploading} style={styles.publishBtn}>
-          <Text style={{ color: "#fff", fontWeight: "800" }}>{uploading ? "Uploading..." : "Next"}</Text>
-        </TouchableOpacity>
       </View>
 
+      <View style={[styles.detailRow, { borderColor: theme.border }]}>
+        <TixoIcon name="location" size={20} color={theme.text} />
+        <TextInput
+          value={location}
+          onChangeText={setLocation}
+          placeholder="Add location (e.g. Motihari, India)"
+          placeholderTextColor={theme.subtext}
+          style={{ flex: 1, color: theme.text }}
+        />
+      </View>
+
+      <TouchableOpacity onPress={() => setMusicModalOpen(true)} style={[styles.detailRow, { borderColor: theme.border }]}>
+        <TixoIcon name="music" size={20} color={theme.text} />
+        <Text style={{ flex: 1, color: selectedMusic ? theme.primary : theme.text, fontWeight: "600" }}>
+          {selectedMusic ? `${selectedMusic.title} • ${selectedMusic.artist}` : "Add music"}
+        </Text>
+        <Text style={{ color: theme.subtext }}>{">"}</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        disabled={uploading}
+        onPress={publishReel}
+        style={[styles.publishBtn, uploading && { opacity: 0.6 }]}
+      >
+        {uploading ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <ActivityIndicator color="#fff" />
+            <Text style={styles.publishText}>{uploadStatus || "Uploading..."}</Text>
+          </View>
+        ) : (
+          <Text style={styles.publishText}>Share Reel</Text>
+        )}
+      </TouchableOpacity>
+
       {renderMusicModal()}
-    </View>
+    </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  cameraContainer: { flex: 1, backgroundColor: "#000" },
-  cameraTopBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, paddingTop: 22 },
-  camIconBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
+  cameraContainer: { flex: 1, backgroundColor: "#09090B" },
+  camFallback: { alignItems: "center", justifyContent: "center", backgroundColor: "#09090B", gap: 12 },
+  permBtn: { backgroundColor: "#EC4899", paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 },
+  cameraTopBar: {
+    position: "absolute",
+    top: 16,
+    left: 14,
+    right: 14,
+    zIndex: 20,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  camIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(0,0,0,0.48)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  durationPill: {
+    backgroundColor: "rgba(0,0,0,0.52)",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+  },
+  durationText: { color: "#fff", fontWeight: "800", fontSize: 12 },
   camTitle: { color: "#fff", fontSize: 17, fontWeight: "800" },
-  addSoundPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(255,255,255,0.15)", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, maxWidth: 145 },
+  addSoundPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(0,0,0,0.52)",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    maxWidth: 140,
+  },
   addSoundText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  cameraPreviewBox: { flex: 1, margin: 16, borderRadius: 24, backgroundColor: "#111827", borderWidth: 1, borderColor: "#1F2937", alignItems: "center", justifyContent: "center", padding: 24 },
-  camHintTitle: { color: "#fff", fontSize: 17, fontWeight: "700", marginTop: 14 },
-  camHintSub: { color: "#94A3B8", fontSize: 13, marginTop: 6 },
-  cameraBottomBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 28, paddingTop: 10 },
+  leftRail: {
+    position: "absolute",
+    left: 14,
+    top: "30%",
+    zIndex: 20,
+    gap: 18,
+    alignItems: "center",
+  },
+  railBtn: {
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(0,0,0,0.4)",
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: 14,
+    minWidth: 52,
+  },
+  railLabel: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  camHintTitle: { color: "#fff", fontSize: 17, fontWeight: "700" },
+  cameraBottomWrap: {
+    position: "absolute",
+    bottom: 18,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    zIndex: 20,
+  },
+  cameraBottomBar: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+  },
   sideGalleryBtn: { alignItems: "center", gap: 6 },
-  sideGalleryBox: { width: 48, height: 48, borderRadius: 14, backgroundColor: "#27272A", borderWidth: 1.5, borderColor: "#52525B", alignItems: "center", justifyContent: "center" },
-  sideLabel: { color: "#E2E8F0", fontSize: 12, fontWeight: "600" },
-  recordOuter: { width: 78, height: 78, borderRadius: 39, borderWidth: 4, borderColor: "#fff", alignItems: "center", justifyContent: "center" },
-  recordInner: { width: 62, height: 62, borderRadius: 31, backgroundColor: "#EC4899" },
-  nextPill: { backgroundColor: "#3B82F6", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18 },
-  nextPillText: { color: "#fff", fontWeight: "800", fontSize: 13 },
-  editPreviewWrap: { flex: 1, marginHorizontal: 16, borderRadius: 20, overflow: "hidden", backgroundColor: "#111" },
-  editControls: { padding: 16, backgroundColor: "#09090B" },
-  muteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
-  filterHeader: { color: "#94A3B8", fontSize: 12, fontWeight: "700", marginBottom: 8, textTransform: "uppercase" },
-  filterChip: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#27272A", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
+  sideGalleryBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: "rgba(24,24,27,0.75)",
+    borderWidth: 1.5,
+    borderColor: "rgba(255,255,255,0.4)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sideLabel: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  recordOuter: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 4,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  recordInner: { width: 62, height: 62, borderRadius: 31, backgroundColor: "#fff" },
+  recordInnerActive: { width: 32, height: 32, borderRadius: 8, backgroundColor: "#EF4444" },
+  reelModeTag: { color: "#fff", fontWeight: "800", fontSize: 12, letterSpacing: 1.5 },
+
+  nextPill: { backgroundColor: "#EC4899", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18 },
+  nextPillText: { color: "#fff", fontWeight: "800" },
+  editPreviewWrap: { flex: 1, margin: 14, marginTop: 72, borderRadius: 18, overflow: "hidden", backgroundColor: "#000" },
+  editControls: { padding: 16, paddingBottom: 26 },
+  muteRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
+  filterHeader: { color: "#fff", fontWeight: "800", marginBottom: 10 },
+  filterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#27272A",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 14,
+  },
   filterChipActive: { backgroundColor: "#EC4899" },
   filterChipText: { color: "#fff", fontWeight: "700", fontSize: 13 },
-  detailsRoot: { flex: 1 },
-  detailsHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1 },
-  detailsHeaderTitle: { fontSize: 18, fontWeight: "800" },
-  previewCard: { width: 155, height: 225, borderRadius: 18, overflow: "hidden", alignSelf: "center", backgroundColor: "#000", marginBottom: 16 },
-  previewVideo: { width: "100%", height: "100%" },
-  previewBadge: { position: "absolute", top: 10, left: 10, backgroundColor: "rgba(0,0,0,0.65)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  editCoverBadge: { position: "absolute", bottom: 10, alignSelf: "center", backgroundColor: "rgba(0,0,0,0.7)", paddingHorizontal: 14, paddingVertical: 5, borderRadius: 14 },
-  previewBadgeText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  captionInput: { minHeight: 74, fontSize: 15, textAlignVertical: "top", marginBottom: 10 },
-  quickChipsRow: { flexDirection: "row", gap: 10, marginBottom: 14 },
-  quickChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10 },
-  optionRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14, borderBottomWidth: 1 },
-  optionInput: { flex: 1, fontSize: 15, padding: 0 },
-  detailsFooter: { flexDirection: "row", gap: 12, padding: 14, borderTopWidth: 1 },
-  draftBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, alignItems: "center" },
-  publishBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, alignItems: "center", backgroundColor: "#3B82F6" },
+
   musicBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
-  musicSheet: { height: "80%", backgroundColor: "#141417", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16 },
-  dragHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#3F3F46", alignSelf: "center", marginBottom: 12 },
-  musicHeaderRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
+  musicSheet: { backgroundColor: "#18181B", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, maxHeight: "82%" },
+  dragHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#52525B", alignSelf: "center", marginBottom: 12 },
+  musicHeaderRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
   musicSheetTitle: { color: "#fff", fontSize: 17, fontWeight: "800" },
-  musicSearchBox: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#27272A", borderRadius: 12, paddingHorizontal: 12, marginBottom: 12 },
+  musicSearchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#27272A",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
   musicSearchInput: { flex: 1, color: "#fff", paddingVertical: 10, fontSize: 14 },
-  musicTabPill: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: "#27272A", marginRight: 8, height: 34, justifyContent: "center" },
-  musicTabPillActive: { backgroundColor: "#fff" },
-  musicTabText: { color: "#E4E4E7", fontSize: 13, fontWeight: "700" },
-  songRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#27272A" },
-  songCover: { width: 46, height: 46, borderRadius: 8 },
-  songTitle: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  songArtist: { color: "#A1A1AA", fontSize: 12, marginTop: 2 },
+  musicTabChip: {
+    backgroundColor: "#27272A",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 10,
+    marginRight: 8,
+  },
+  musicTabChipActive: { backgroundColor: "#FFFFFF" },
+  musicTabText: { color: "#E2E8F0", fontWeight: "700", fontSize: 13 },
+  trackRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 9 },
+  trackPlayWrap: { position: "relative" },
+  trackCover: { width: 46, height: 46, borderRadius: 8 },
+  playOverlayBadge: {
+    position: "absolute",
+    bottom: 2,
+    right: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "rgba(0,0,0,0.7)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  trackTitle: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  trackArtist: { color: "#94A3B8", fontSize: 12, marginTop: 2 },
+  useSongBtn: { backgroundColor: "#EC4899", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+
+  detailsContainer: { flex: 1, padding: 16 },
+  detailsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
+  detailsTitle: { fontSize: 18, fontWeight: "800" },
+  previewBox: { width: 150, height: 220, borderRadius: 16, overflow: "hidden", alignSelf: "center", marginBottom: 16, backgroundColor: "#000" },
+  previewTag: { position: "absolute", top: 8, left: 8, backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  captionInput: { borderWidth: 1, borderRadius: 14, padding: 12, minHeight: 84, textAlignVertical: "top", marginBottom: 12 },
+  detailRow: { flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1, paddingVertical: 12 },
+  publishBtn: { backgroundColor: "#3B82F6", paddingVertical: 15, borderRadius: 14, alignItems: "center", marginTop: 22 },
+  publishText: { color: "#fff", fontWeight: "800", fontSize: 16 },
 });

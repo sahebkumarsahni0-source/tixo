@@ -1,5 +1,5 @@
-import { useNavigation } from "@react-navigation/native";
-import React, { useEffect, useState } from "react";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Dimensions, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../../App";
 import { TixoIcon } from "../components/TixoIcon";
@@ -10,7 +10,9 @@ const { height } = Dimensions.get("window");
 
 export const HomeFeedScreen: React.FC = () => {
   const nav = useNavigation<any>();
+  const isFocused = useIsFocused();
   const { isAuthed, openPhoneLogin } = useAuth();
+  const [myUserId, setMyUserId] = useState<string>("");
   const [tab, setTab] = useState<"live" | "foryou">("foryou");
   const [videos, setVideos] = useState<any[]>([]);
   const [liveStreams, setLiveStreams] = useState<any[]>([]);
@@ -34,8 +36,18 @@ export const HomeFeedScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    loadFeed();
-  }, [tab]);
+    if (isAuthed) {
+      api.getMe().then((r) => setMyUserId(r.data?.id || "")).catch(() => {});
+    } else {
+      setMyUserId("");
+    }
+  }, [isAuthed]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFeed();
+    }, [tab])
+  );
 
   return (
     <View style={styles.container}>
@@ -80,7 +92,18 @@ export const HomeFeedScreen: React.FC = () => {
             const idx = Math.round(e.nativeEvent.contentOffset.y / (height - 64));
             setActiveIndex(idx);
           }}
-          renderItem={({ item, index }) => <VideoCard item={item} isActive={index === activeIndex} onRefresh={loadFeed} />}
+          windowSize={3}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          removeClippedSubviews
+          renderItem={({ item, index }) => (
+            <VideoCard
+              item={item}
+              isActive={isFocused && index === activeIndex}
+              currentUserId={myUserId}
+              onRefresh={loadFeed}
+            />
+          )}
           ListEmptyComponent={
             initialLoading ? (
               <View style={styles.empty}>

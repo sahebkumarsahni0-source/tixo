@@ -41,7 +41,11 @@ export type TixoIconName =
   | "volume-on"
   | "trash"
   | "download"
-  | "users";
+  | "users"
+  | "flip"
+  | "flash"
+  | "pause"
+  | "check-double";
 
 interface Props {
   name: TixoIconName;
@@ -384,6 +388,34 @@ export const TixoIcon: React.FC<Props> = ({
         <Svg {...common}>
           <Path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
           <Path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "flip":
+      return (
+        <Svg {...common}>
+          <Polyline points="1 4 1 10 7 10" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+          <Polyline points="23 20 23 14 17 14" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+          <Path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case "flash":
+      return (
+        <Svg {...common}>
+          <Polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case "pause":
+      return (
+        <Svg {...common}>
+          <Rect x="6" y="4" width="4" height="16" rx="1" fill={color} />
+          <Rect x="14" y="4" width="4" height="16" rx="1" fill={color} />
+        </Svg>
+      );
+    case "check-double":
+      return (
+        <Svg {...common}>
+          <Polyline points="18 6 7 17 2 12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+          <Polyline points="22 10 13.5 18.5 11 16" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       );
     case "download":

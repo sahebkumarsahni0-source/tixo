@@ -1,4 +1,4 @@
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -14,6 +14,12 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import {
+  Camera,
+  useCameraDevice,
+  useCameraPermission,
+  useMicrophonePermission,
+} from "react-native-vision-camera";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
 import { TixoIcon } from "../components/TixoIcon";
@@ -26,12 +32,18 @@ export const LiveStreamScreen: React.FC = () => {
   const { isAuthed, openPhoneLogin } = useAuth();
   const nav = useNavigation<any>();
   const route = useRoute<any>();
+  const isFocused = useIsFocused();
 
   const [streams, setStreams] = useState<any[]>([]);
   const [title, setTitle] = useState("");
   const [activeStream, setActiveStream] = useState<any>(route.params?.stream || null);
   const [isHost, setIsHost] = useState(false);
   const [me, setMe] = useState<any>(null);
+
+  const [cameraPos, setCameraPos] = useState<"front" | "back">("front");
+  const device = useCameraDevice(cameraPos);
+  const { hasPermission: hasCam, requestPermission: reqCam } = useCameraPermission();
+  const { hasPermission: hasMic, requestPermission: reqMic } = useMicrophonePermission();
 
   const [comments, setComments] = useState<any[]>([]);
   const [commentText, setCommentText] = useState("");
@@ -71,7 +83,7 @@ export const LiveStreamScreen: React.FC = () => {
   }, [route.params?.stream?.id]);
 
   useEffect(() => {
-    if (activeStream?.id) {
+    if (activeStream?.id && isFocused) {
       loadComments(activeStream.id);
       pollRef.current = setInterval(() => {
         loadComments(activeStream.id);
@@ -80,7 +92,13 @@ export const LiveStreamScreen: React.FC = () => {
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
-  }, [activeStream?.id]);
+  }, [activeStream?.id, isFocused]);
+
+  const ensurePermissions = async () => {
+    const c = hasCam || (await reqCam());
+    const m = hasMic || (await reqMic());
+    return c && m;
+  };
 
   const enterStream = async (stream: any, hostMode: boolean) => {
     setIsHost(hostMode);
@@ -97,6 +115,11 @@ export const LiveStreamScreen: React.FC = () => {
   const goLive = async () => {
     if (!isAuthed) {
       openPhoneLogin();
+      return;
+    }
+    const granted = await ensurePermissions();
+    if (!granted) {
+      Alert.alert("Permission Needed", "Live jaane ke liye Camera aur Microphone permission allow karein.");
       return;
     }
     try {
@@ -216,32 +239,38 @@ export const LiveStreamScreen: React.FC = () => {
         style={styles.roomContainer}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        {/* Simulated Live Video Stage */}
+        {/* Live Camera Feed when Host (shows creator face live!) or Blurred Host Backdrop for Viewers */}
         <View style={styles.stage}>
-          {host.avatar_url ? (
-            <Image source={{ uri: host.avatar_url }} style={styles.stageBgImage} blurRadius={16} />
-          ) : null}
-          <View style={styles.stageOverlay} />
-
-          <View style={styles.centerHostPreview}>
-            {host.avatar_url ? (
-              <Image source={{ uri: host.avatar_url }} style={styles.hostBigAvatar} />
-            ) : (
-              <View style={[styles.hostBigAvatar, styles.hostAvatarFallback]}>
-                <TixoIcon name="live" size={38} color="#fff" />
+          {isSelfHost && device && hasCam ? (
+            <Camera
+              style={StyleSheet.absoluteFill}
+              device={device}
+              isActive={isFocused}
+              video
+              audio={hasMic}
+            />
+          ) : (
+            <>
+              {host.avatar_url ? (
+                <Image source={{ uri: host.avatar_url }} style={styles.stageBgImage} blurRadius={16} />
+              ) : null}
+              <View style={styles.stageOverlay} />
+              <View style={styles.centerHostPreview}>
+                {host.avatar_url ? (
+                  <Image source={{ uri: host.avatar_url }} style={styles.hostBigAvatar} />
+                ) : (
+                  <View style={[styles.hostBigAvatar, styles.hostAvatarFallback]}>
+                    <TixoIcon name="live" size={38} color="#fff" />
+                  </View>
+                )}
+                <Text style={styles.stageTitle}>{activeStream.title}</Text>
+                <Text style={styles.stageSub}>@{host.username} is Live</Text>
               </View>
-            )}
-            <Text style={styles.stageTitle}>{activeStream.title}</Text>
-            <Text style={styles.stageSub}>
-              {isSelfHost ? "You are Live on Tixo" : `@${host.username} is Live`}
-            </Text>
-            {isSelfHost && activeStream.stream_key ? (
-              <Text style={styles.streamKeyBadge}>Stream Key: {activeStream.stream_key}</Text>
-            ) : null}
-          </View>
+            </>
+          )}
         </View>
 
-        {/* Top Bar: Host Info + Follow + Live Count + Close */}
+        {/* Top Bar: Host Info + Follow + Live Count + Flip Camera + Close */}
         <View style={styles.roomTopBar}>
           <View style={styles.hostPill}>
             {host.avatar_url ? (
@@ -251,7 +280,7 @@ export const LiveStreamScreen: React.FC = () => {
                 <TixoIcon name="profile" size={16} color="#fff" />
               </View>
             )}
-            <View style={{ maxWidth: 120 }}>
+            <View style={{ maxWidth: 115 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
                 <Text style={styles.hostName} numberOfLines={1}>
                   @{host.username || "creator"}
@@ -271,6 +300,14 @@ export const LiveStreamScreen: React.FC = () => {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {isSelfHost ? (
+              <TouchableOpacity
+                onPress={() => setCameraPos((p) => (p === "front" ? "back" : "front"))}
+                style={styles.closeBtn}
+              >
+                <TixoIcon name="flip" size={17} color="#fff" />
+              </TouchableOpacity>
+            ) : null}
             <View style={styles.liveCountPill}>
               <View style={styles.redDot} />
               <Text style={styles.liveCountText}>LIVE • {activeStream.viewer_count || 1}</Text>
@@ -314,7 +351,7 @@ export const LiveStreamScreen: React.FC = () => {
           />
         </View>
 
-        {/* Bottom Bar: Comment Input + Send + Coin Gift */}
+        {/* Bottom Bar: Comment Input + Send + Coin Gift / End */}
         <View style={styles.bottomBar}>
           <TextInput
             value={commentText}
@@ -446,15 +483,6 @@ const styles = StyleSheet.create({
   hostAvatarFallback: { backgroundColor: "#27272A", alignItems: "center", justifyContent: "center" },
   stageTitle: { color: "#fff", fontSize: 18, fontWeight: "800", marginTop: 12, textAlign: "center" },
   stageSub: { color: "#CBD5E1", fontSize: 13, marginTop: 4 },
-  streamKeyBadge: {
-    color: "#FBBF24",
-    fontSize: 11,
-    marginTop: 8,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
 
   roomTopBar: {
     position: "absolute",
