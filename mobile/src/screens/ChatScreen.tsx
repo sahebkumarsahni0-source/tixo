@@ -19,6 +19,7 @@ import { launchImageLibrary } from "react-native-image-picker";
 import Video from "react-native-video";
 import { useAppTheme, useAuth } from "../../App";
 import { BlueTickBadge } from "../components/BlueTickBadge";
+import { CallScreenModal } from "../components/CallScreenModal";
 import { TixoIcon } from "../components/TixoIcon";
 import { api, API_BASE_URL } from "../services/api";
 
@@ -59,6 +60,7 @@ export const ChatScreen: React.FC = () => {
   const [shareLives, setShareLives] = useState<any[]>([]);
   const [customWallpaperUri, setCustomWallpaperUri] = useState<string | null>(null);
   const [playingReel, setPlayingReel] = useState<any>(null);
+  const [callOverlay, setCallOverlay] = useState<"audio" | "video" | null>(null);
   const listRef = useRef<FlatList>(null);
 
   const hostBase = API_BASE_URL.replace("/api/v1", "");
@@ -270,10 +272,22 @@ export const ChatScreen: React.FC = () => {
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => api.roomVoiceCall(activeRoom.id, "start").then((r) => setActiveRoom(r.data)).catch(() => {})}
+            onPress={() => {
+              setCallOverlay("audio");
+              api.roomVoiceCall(activeRoom.id, "start").then((r) => setActiveRoom(r.data)).catch(() => {});
+            }}
             style={{ padding: 6 }}
           >
             <TixoIcon name="phone" size={19} color={theme.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setCallOverlay("video");
+              api.roomVoiceCall(activeRoom.id, "start").then((r) => setActiveRoom(r.data)).catch(() => {});
+            }}
+            style={{ padding: 6 }}
+          >
+            <TixoIcon name="video" size={20} color={theme.primary} />
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setSettingsModal(true)} style={{ padding: 6 }}>
             <TixoIcon name="more" size={20} color={theme.text} />
@@ -309,7 +323,7 @@ export const ChatScreen: React.FC = () => {
               Voice Call active ({(activeRoom.active_call_participants || []).length} in call)
             </Text>
             <TouchableOpacity
-              onPress={() => api.roomVoiceCall(activeRoom.id, "join").then((r) => setActiveRoom(r.data))}
+              onPress={() => { setCallOverlay("audio"); api.roomVoiceCall(activeRoom.id, "join").then((r) => setActiveRoom(r.data)).catch(() => {}); }}
               style={{ backgroundColor: "#16A34A", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}
             >
               <Text style={{ color: "#fff", fontWeight: "800", fontSize: 11 }}>Join</Text>
@@ -666,6 +680,18 @@ export const ChatScreen: React.FC = () => {
             </View>
           </View>
         </Modal>
+        <CallScreenModal
+          visible={!!callOverlay}
+          mode={callOverlay || "audio"}
+          peerName={activeRoom.is_group ? (activeRoom.name || "Group Chat") : (other?.full_name || other?.username || "Creator")}
+          peerAvatar={toAbsUrl(other?.avatar || other?.avatar_url)}
+          isGroup={!!activeRoom.is_group}
+          participantCount={Math.max(1, (activeRoom.active_call_participants || []).length)}
+          onEndCall={() => {
+            setCallOverlay(null);
+            api.roomVoiceCall(activeRoom.id, "end").then((r) => setActiveRoom(r.data)).catch(() => {});
+          }}
+        />
       </KeyboardAvoidingView>
     );
   }

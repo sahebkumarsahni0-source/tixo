@@ -146,7 +146,11 @@ export default function App() {
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem("access_token").then((t) => setIsAuthed(!!t));
+    AsyncStorage.multiGet(["access_token", "refresh_token"]).then((pairs) => {
+      const hasAccess = !!pairs[0]?.[1];
+      const hasRefresh = !!pairs[1]?.[1];
+      setIsAuthed(hasAccess || hasRefresh);
+    });
     AsyncStorage.getItem("tixo_theme").then((saved) => {
       if (saved === "dark") setTheme(DarkTheme);
     });

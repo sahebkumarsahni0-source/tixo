@@ -45,7 +45,26 @@ export type TixoIconName =
   | "flip"
   | "flash"
   | "pause"
-  | "check-double";
+  | "check-double"
+  | "crown"
+  | "sparkles"
+  | "bar-chart"
+  | "headphones"
+  | "pin"
+  | "image"
+  | "phone"
+  | "smile"
+  | "clock"
+  | "slash"
+  | "award"
+  | "video"
+  | "video-off"
+  | "mic"
+  | "mic-off"
+  | "phone-off"
+  | "mail"
+  | "chevron-right"
+  | "speaker";
 
 interface Props {
   name: TixoIconName;
@@ -534,6 +553,63 @@ export const TixoIcon: React.FC<Props> = ({
         <Svg {...common}>
           <Circle cx={12} cy={9} r={6} stroke={color} strokeWidth={strokeWidth} />
           <Path d="M8.5 14l-1.5 7 5-2.5 5 2.5-1.5-7" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "video":
+      return (
+        <Svg {...common}>
+          <Rect x={2.5} y={6} width={13} height={12} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M15.5 10.5l6-3.5v10l-6-3.5v-3z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+        </Svg>
+      );
+    case "video-off":
+      return (
+        <Svg {...common}>
+          <Rect x={2.5} y={6} width={13} height={12} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M15.5 10.5l6-3.5v10l-6-3.5" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <Line x1={3} y1={3} x2={21} y2={21} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "mic":
+      return (
+        <Svg {...common}>
+          <Rect x={9} y={3} width={6} height={11} rx={3} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "mic-off":
+      return (
+        <Svg {...common}>
+          <Rect x={9} y={3} width={6} height={11} rx={3} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <Line x1={3} y1={3} x2={21} y2={21} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "phone-off":
+      return (
+        <Svg {...common}>
+          <Path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1={2} y1={2} x2={22} y2={22} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </Svg>
+      );
+    case "mail":
+      return (
+        <Svg {...common}>
+          <Rect x={3} y={5} width={18} height={14} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+          <Path d="M3 7l9 6 9-6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case "chevron-right":
+      return (
+        <Svg {...common}>
+          <Path d="M9 6l6 6-6 6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case "speaker":
+      return (
+        <Svg {...common}>
+          <Polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill={color} />
+          <Path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
         </Svg>
       );
   }

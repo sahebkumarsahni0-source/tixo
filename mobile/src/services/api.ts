@@ -79,6 +79,8 @@ export const api = {
     apiClient.post("/accounts/phone-auth/", { phone, otp }),
   firebasePhoneAuth: (id_token: string) =>
     apiClient.post("/accounts/firebase-phone-auth/", { id_token }),
+  googleAuth: (id_token: string) =>
+    apiClient.post("/accounts/google-auth/", { id_token }),
   getMe: () => apiClient.get("/accounts/me/"),
   updateMe: (payload: { full_name?: string; username?: string; bio?: string; avatar_url?: string }) =>
     apiClient.patch("/accounts/me/", payload),

@@ -26,7 +26,7 @@ from .serializers import (
     UserMeSerializer,
     UserPublicSerializer,
 )
-from .sms_service import send_sms_otp, verify_firebase_phone_id_token
+from .sms_service import send_sms_otp, verify_firebase_phone_id_token, verify_google_id_token
 
 
 
@@ -224,6 +224,46 @@ class PhoneQuickAuthView(APIView):
 
         Wallet.objects.get_or_create(user=user)
         return Response({"user": UserMeSerializer(user).data, "tokens": _issue_tokens(user)})
+
+
+class GoogleAuthView(APIView):
+    """
+    Google Sign-In / Firebase Google Auth endpoint.
+    Accepts `id_token`, verifies it with Firebase Admin or Google OAuth2 tokeninfo,
+    finds or creates the user by email, and returns long-lived Tixo JWT tokens.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    @transaction.atomic
+    def post(self, request):
+        id_token = str(request.data.get("id_token", "")).strip()
+        info = verify_google_id_token(id_token)
+        if not info or not info.get("email"):
+            return Response({"detail": "Invalid Google ID token."}, status=status.HTTP_401_UNAUTHORIZED)
+
+        email = info["email"]
+        user = User.objects.filter(email__iexact=email).first()
+        is_new_user = False
+        if not user:
+            is_new_user = True
+            raw_prefix = re.sub(r"[^a-zA-Z0-9_]", "", email.split("@")[0]).lower()[:16] or "tixo_user"
+            base_uname = f"{raw_prefix}_{random.randint(100, 999)}"
+            while User.objects.filter(username=base_uname).exists():
+                base_uname = f"{raw_prefix}_{random.randint(1000, 9999)}"
+            user = User.objects.create_user(
+                username=base_uname,
+                email=email,
+                phone=None,
+                password=User.objects.make_random_password(),
+                full_name=info.get("name") or raw_prefix.title(),
+                avatar_url=info.get("picture") or "",
+            )
+            Wallet.objects.create(user=user)
+        elif user.is_banned:
+            return Response({"detail": "Account banned."}, status=status.HTTP_403_FORBIDDEN)
+
+        Wallet.objects.get_or_create(user=user)
+        return Response({"user": UserMeSerializer(user).data, "tokens": _issue_tokens(user), "is_new_user": is_new_user})
 
 
 class FirebasePhoneAuthView(APIView):
