@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "apps.livestream",
     "apps.wallet",
     "apps.admin_panel",
+    "apps.stories",
 ]
 
 MIDDLEWARE = [

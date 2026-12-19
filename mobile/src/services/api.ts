@@ -207,4 +207,24 @@ export const api = {
   askSupportAI: (message: string) => apiClient.post("/accounts/support-ai/", { message }),
   pingVideoView: (videoId: string, location = "") =>
     apiClient.post(`/videos/${videoId}/view/`, { location }),
+
+  // Stories
+  getStoriesFeed: () => apiClient.get("/stories/feed/"),
+  createStory: (payload: any, isMultipart = false) =>
+    isMultipart
+      ? apiClient.post("/stories/create/", payload, { headers: { "Content-Type": "multipart/form-data" } })
+      : apiClient.post("/stories/create/", payload),
+  getUserStories: (userId: string) => apiClient.get(`/stories/user/${userId}/`),
+  markStoryViewed: (storyId: string) => apiClient.post(`/stories/${storyId}/view/`),
+  toggleStoryLike: (storyId: string) => apiClient.post(`/stories/${storyId}/like/`),
+  reactToStory: (storyId: string, emoji: string) => apiClient.post(`/stories/${storyId}/react/`, { emoji }),
+  replyToStory: (storyId: string, text: string) => apiClient.post(`/stories/${storyId}/reply/`, { text }),
+  deleteStory: (storyId: string) => apiClient.delete(`/stories/${storyId}/`),
+  getStoryViewers: (storyId: string) => apiClient.get(`/stories/${storyId}/viewers/`),
+  archiveStory: (storyId: string) => apiClient.post(`/stories/${storyId}/archive/`),
+  getStoryHighlights: (userId?: string) =>
+    apiClient.get(userId ? `/stories/highlights/?user_id=${userId}` : "/stories/highlights/"),
+  createStoryHighlight: (payload: { name: string; story_ids: string[]; cover_url?: string }) =>
+    apiClient.post("/stories/highlights/create/", payload),
+  updateStoryPrivacy: (payload: any) => apiClient.put("/stories/privacy/", payload),
 };

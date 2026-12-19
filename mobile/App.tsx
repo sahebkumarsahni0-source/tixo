@@ -11,6 +11,7 @@ import { TixoIcon } from "./src/components/TixoIcon";
 import { ChatScreen } from "./src/screens/ChatScreen";
 import { ExploreScreen } from "./src/screens/ExploreScreen";
 import { HomeFeedScreen } from "./src/screens/HomeFeedScreen";
+import { HomeWithStoriesScreen } from "./src/screens/HomeWithStoriesScreen";
 import { LiveStreamScreen } from "./src/screens/LiveStreamScreen";
 import { ModerationAppealScreen } from "./src/screens/ModerationAppealScreen";
 import { NotificationsScreen } from "./src/screens/NotificationsScreen";
@@ -60,7 +61,7 @@ function MainTabs() {
     >
       <Tab.Screen
         name="Home"
-        component={HomeFeedScreen}
+        component={HomeWithStoriesScreen}
         options={{
           tabBarIcon: ({ color, focused }) => (
             <View style={{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 18, backgroundColor: focused ? "rgba(236,72,153,0.14)" : "transparent" }}>

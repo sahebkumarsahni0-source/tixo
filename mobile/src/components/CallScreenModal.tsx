@@ -19,6 +19,7 @@ interface Props {
   peerAvatar?: string;
   isGroup?: boolean;
   participantCount?: number;
+  isConnected?: boolean;
   onEndCall: () => void;
 }
 
@@ -73,9 +74,11 @@ export const CallScreenModal: React.FC<Props> = ({
   peerAvatar,
   isGroup = false,
   participantCount = 1,
+  isConnected = false,
   onEndCall,
 }) => {
   const [seconds, setSeconds] = useState(0);
+  const [callStatus, setCallStatus] = useState<"connecting" | "ringing" | "connected">(isConnected ? "connected" : "connecting");
   const [muted, setMuted] = useState(false);
   const [speaker, setSpeaker] = useState(mode === "video");
   const [cameraOff, setCameraOff] = useState(false);
@@ -88,19 +91,38 @@ export const CallScreenModal: React.FC<Props> = ({
     setCameraOff(false);
     setMuted(false);
     setSeconds(0);
+    setCallStatus(isConnected ? "connected" : "connecting");
   }, [visible, mode]);
 
   useEffect(() => {
     if (!visible) return;
+    if (isConnected) {
+      setCallStatus("connected");
+      return;
+    }
+    setCallStatus("connecting");
+    const ringTimer = setTimeout(() => setCallStatus("ringing"), 2200);
+    return () => clearTimeout(ringTimer);
+  }, [visible, isConnected]);
+
+  useEffect(() => {
+    if (!visible || callStatus !== "connected") return;
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, [visible]);
+  }, [visible, callStatus]);
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, "0");
     const s = (sec % 60).toString().padStart(2, "0");
     return `${m}:${s}`;
   };
+
+  const statusText =
+    callStatus === "connected"
+      ? formatTimer(seconds)
+      : callStatus === "ringing"
+      ? "Ringing..."
+      : "Connecting...";
 
   const displayTitle = isGroup ? `${peerName} (${participantCount})` : peerName;
   const initial = (peerName || "T").replace(/^@/, "")[0]?.toUpperCase() || "T";
@@ -134,7 +156,7 @@ export const CallScreenModal: React.FC<Props> = ({
               )}
               <View>
                 <Text numberOfLines={1} style={styles.videoPeerName}>{displayTitle}</Text>
-                <Text style={styles.videoTimer}>{formatTimer(seconds)}</Text>
+                <Text style={styles.videoTimer}>{statusText}</Text>
               </View>
             </View>
           </View>
@@ -148,9 +170,9 @@ export const CallScreenModal: React.FC<Props> = ({
           />
 
           {/* Connecting / Waiting Badge */}
-          {seconds < 3 && (
+          {callStatus !== "connected" && (
             <View style={styles.connectingBadge}>
-              <Text style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}>Connecting...</Text>
+              <Text style={{ color: "#fff", fontSize: 13, fontWeight: "700" }}>{statusText}</Text>
             </View>
           )}
 
@@ -203,7 +225,7 @@ export const CallScreenModal: React.FC<Props> = ({
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
         {/* Subtle Top Timer */}
-        <Text style={styles.audioTimer}>{formatTimer(seconds)}</Text>
+        <Text style={styles.audioTimer}>{statusText}</Text>
 
         {/* Centered Large Circular Avatar + Name */}
         <View style={styles.audioCenter}>
@@ -217,7 +239,7 @@ export const CallScreenModal: React.FC<Props> = ({
             )}
           </View>
           <Text style={styles.audioName}>{displayTitle}</Text>
-          {seconds < 3 && <Text style={styles.audioStatus}>Ringing...</Text>}
+          {callStatus !== "connected" && <Text style={styles.audioStatus}>Waiting for answer...</Text>}
         </View>
 
         {/* Bottom 3 Circular Buttons: Speaker | Mute Mic | End Call */}

@@ -115,7 +115,7 @@ export const PhoneAuthModal: React.FC<Props> = ({ visible, onClose, onSuccess })
       // Safe configure (uses google-services.json OAuth client on Android automatically)
       try {
         GoogleSignin.configure({
-          scopes: ["email", "profile"],
+          webClientId: "268790001707-d0rkc3tar7gti3ju208rqgkvudlcj1ef.apps.googleusercontent.com", scopes: ["email", "profile"],
         });
       } catch {}
 

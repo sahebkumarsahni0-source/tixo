@@ -92,6 +92,54 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
   const [shareSearch, setShareSearch] = useState("");
   const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
   const [sendingReel, setSendingReel] = useState(false);
+  const [creatorProfileOpen, setCreatorProfileOpen] = useState(false);
+  const [creatorProfile, setCreatorProfile] = useState<any>(null);
+  const [creatorReels, setCreatorReels] = useState<any[]>([]);
+  const [creatorLoading, setCreatorLoading] = useState(false);
+  const [previewReelUri, setPreviewReelUri] = useState<string | null>(null);
+
+  const openCreatorProfile = async () => {
+    const uname = item.creator?.username;
+    if (!uname) return;
+    if (isOwnReel) {
+      try {
+        nav.navigate("Profile");
+      } catch {}
+      return;
+    }
+    setCreatorProfileOpen(true);
+    setCreatorProfile(item.creator || null);
+    setCreatorLoading(true);
+    try {
+      const [profRes, reelsRes] = await Promise.all([
+        api.getPublicProfile(uname),
+        api.getProfileReelsTab(uname, "reels"),
+      ]);
+      setCreatorProfile(profRes.data);
+      if (typeof profRes.data?.is_following === "boolean") {
+        setFollowing(profRes.data.is_following);
+      }
+      setCreatorReels(Array.isArray(reelsRes.data) ? reelsRes.data : reelsRes.data?.results || []);
+    } catch {} finally {
+      setCreatorLoading(false);
+    }
+  };
+
+  const messageCreator = async () => {
+    if (!isAuthed) {
+      setCreatorProfileOpen(false);
+      return openPhoneLogin();
+    }
+    const uid = creatorProfile?.id || item.creator?.id;
+    if (!uid) return;
+    try {
+      const res = await api.getOrCreateDM(uid);
+      setCreatorProfileOpen(false);
+      nav.navigate("Chat", { roomId: res.data?.id, peer: creatorProfile || item.creator });
+    } catch {
+      Alert.alert("Message", "Unable to start chat right now.");
+    }
+  };
 
   const openShareSheet = async () => {
     setShareOpen(true);
@@ -339,21 +387,27 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
       {/* Bottom Left Creator + Caption + Song Pill */}
       <View style={styles.overlayBottom}>
         <View style={styles.creatorRow}>
-          <View style={styles.avatarGradientRing}>
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.smallAvatar} />
-            ) : (
-              <View style={[styles.smallAvatar, styles.avatarFallback]}>
-                <Text style={styles.avatarInitial}>
-                  {(item.creator?.username?.[0] || "T").toUpperCase()}
-                </Text>
-              </View>
-            )}
-          </View>
-          <Text style={styles.username} numberOfLines={1}>
-            {item.creator?.username || "creator"}
-          </Text>
-          <BlueTickBadge visible={item.creator?.is_verified_blue_tick} tier={item.creator?.verification_tier} />
+          <TouchableOpacity
+            onPress={openCreatorProfile}
+            activeOpacity={0.8}
+            style={{ flexDirection: "row", alignItems: "center", flexShrink: 1 }}
+          >
+            <View style={styles.avatarGradientRing}>
+              {avatarUri ? (
+                <Image source={{ uri: avatarUri }} style={styles.smallAvatar} />
+              ) : (
+                <View style={[styles.smallAvatar, styles.avatarFallback]}>
+                  <Text style={styles.avatarInitial}>
+                    {(item.creator?.username?.[0] || "T").toUpperCase()}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Text style={styles.username} numberOfLines={1}>
+              {item.creator?.username || "creator"}
+            </Text>
+            <BlueTickBadge visible={item.creator?.is_verified_blue_tick} tier={item.creator?.verification_tier} />
+          </TouchableOpacity>
           {!isOwnReel ? (
             <TouchableOpacity
               onPress={handleFollow}
@@ -385,22 +439,24 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
 
       {/* Right Action Rail (Instagram Reels style) */}
       <View style={styles.rightRail}>
-        <TouchableOpacity onPress={handleFollow} style={styles.railAvatarWrap}>
-          {avatarUri ? (
-            <Image source={{ uri: avatarUri }} style={styles.railAvatar} />
-          ) : (
-            <View style={[styles.railAvatar, styles.avatarFallback]}>
-              <Text style={{ color: "#fff", fontWeight: "800", fontSize: 16 }}>
-                {(item.creator?.username?.[0] || "T").toUpperCase()}
-              </Text>
-            </View>
-          )}
+        <View style={styles.railAvatarWrap}>
+          <TouchableOpacity onPress={openCreatorProfile} activeOpacity={0.8}>
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.railAvatar} />
+            ) : (
+              <View style={[styles.railAvatar, styles.avatarFallback]}>
+                <Text style={{ color: "#fff", fontWeight: "800", fontSize: 16 }}>
+                  {(item.creator?.username?.[0] || "T").toUpperCase()}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
           {!isOwnReel && !following && (
-            <View style={styles.railPlusBadge}>
+            <TouchableOpacity onPress={handleFollow} style={styles.railPlusBadge}>
               <TixoIcon name="plus" size={11} color="#000" strokeWidth={3} />
-            </View>
+            </TouchableOpacity>
           )}
-        </TouchableOpacity>
+        </View>
 
         <TouchableOpacity onPress={handleLike} style={styles.actionBtn}>
           <TixoIcon name={liked ? "heart-filled" : "heart"} size={28} color={liked ? "#EF4444" : "#FFFFFF"} />
@@ -703,6 +759,139 @@ export const VideoCard: React.FC<Props> = ({ item, isActive, currentUserId, onRe
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+      {/* Creator Public Profile Modal */}
+      <Modal
+        visible={creatorProfileOpen}
+        animationType="slide"
+        onRequestClose={() => setCreatorProfileOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: "#09090B" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 44, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)" }}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <Text style={{ color: "#fff", fontSize: 17, fontWeight: "800" }}>
+                @{creatorProfile?.username || item.creator?.username}
+              </Text>
+              <BlueTickBadge
+                visible={creatorProfile?.is_verified_blue_tick ?? item.creator?.is_verified_blue_tick}
+                tier={creatorProfile?.verification_tier ?? item.creator?.verification_tier}
+              />
+            </View>
+            <TouchableOpacity onPress={() => setCreatorProfileOpen(false)} style={{ padding: 6 }}>
+              <TixoIcon name="close" size={22} color="#fff" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+            <View style={{ alignItems: "center", marginBottom: 16 }}>
+              {(creatorProfile?.avatar_url || creatorProfile?.avatar || avatarUri) ? (
+                <Image
+                  source={{ uri: creatorProfile?.avatar_url || creatorProfile?.avatar || avatarUri }}
+                  style={{ width: 92, height: 92, borderRadius: 46, borderWidth: 2, borderColor: "#EC4899" }}
+                />
+              ) : (
+                <View style={{ width: 92, height: 92, borderRadius: 46, backgroundColor: "#1E1B4B", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#EC4899" }}>
+                  <Text style={{ color: "#fff", fontSize: 34, fontWeight: "800" }}>
+                    {((creatorProfile?.username || item.creator?.username || "T")[0]).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <Text style={{ color: "#fff", fontSize: 18, fontWeight: "800", marginTop: 10 }}>
+                {creatorProfile?.full_name || creatorProfile?.username || item.creator?.username}
+              </Text>
+              {!!creatorProfile?.bio && (
+                <Text style={{ color: "#CBD5E1", fontSize: 13, textAlign: "center", marginTop: 6 }}>
+                  {creatorProfile.bio}
+                </Text>
+              )}
+
+              <View style={{ flexDirection: "row", justifyContent: "space-around", width: "100%", marginTop: 18 }}>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={{ color: "#fff", fontSize: 18, fontWeight: "800" }}>{creatorReels.length}</Text>
+                  <Text style={{ color: "#94A3B8", fontSize: 12 }}>Reels</Text>
+                </View>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={{ color: "#fff", fontSize: 18, fontWeight: "800" }}>{creatorProfile?.followers_count ?? 0}</Text>
+                  <Text style={{ color: "#94A3B8", fontSize: 12 }}>Followers</Text>
+                </View>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={{ color: "#fff", fontSize: 18, fontWeight: "800" }}>{creatorProfile?.following_count ?? 0}</Text>
+                  <Text style={{ color: "#94A3B8", fontSize: 12 }}>Following</Text>
+                </View>
+              </View>
+
+              <View style={{ flexDirection: "row", gap: 10, width: "100%", marginTop: 18 }}>
+                <TouchableOpacity
+                  onPress={handleFollow}
+                  style={{ flex: 1, paddingVertical: 11, borderRadius: 12, backgroundColor: following ? "#1E293B" : "#EC4899", alignItems: "center" }}
+                >
+                  <Text style={{ color: "#fff", fontWeight: "800", fontSize: 14 }}>
+                    {following ? "Following" : "Follow"}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={messageCreator}
+                  style={{ flex: 1, paddingVertical: 11, borderRadius: 12, backgroundColor: "#1E293B", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)", alignItems: "center" }}
+                >
+                  <Text style={{ color: "#fff", fontWeight: "800", fontSize: 14 }}>Message</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={{ color: "#94A3B8", fontSize: 12, fontWeight: "700", marginBottom: 10, textTransform: "uppercase", letterSpacing: 0.6 }}>
+              Reels
+            </Text>
+            {creatorLoading ? (
+              <Text style={{ color: "#94A3B8", textAlign: "center", paddingVertical: 24 }}>Loading profile...</Text>
+            ) : creatorReels.length === 0 ? (
+              <Text style={{ color: "#64748B", textAlign: "center", paddingVertical: 24 }}>No reels uploaded yet.</Text>
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                {creatorReels.map((r: any) => {
+                  const rawUrl = r.video_url || r.file || "";
+                  const fullVideo = rawUrl.startsWith("http") ? rawUrl : rawUrl ? `${API_BASE_URL.replace(/\/api\/v1\/?$/, "")}${rawUrl}` : "";
+                  const thumb =
+                    r.thumbnail_url ||
+                    r.thumbnail ||
+                    (fullVideo.includes("res.cloudinary.com") && fullVideo.includes("/video/upload/")
+                      ? fullVideo.replace("/video/upload/", "/video/upload/so_0,w_360,h_540,c_fill/").replace(/\.(mp4|mov|webm|mkv)$/i, ".jpg")
+                      : "");
+                  const cellW = Math.floor((width - 40) / 3);
+                  return (
+                    <TouchableOpacity
+                      key={String(r.id)}
+                      onPress={() => fullVideo && setPreviewReelUri(fullVideo)}
+                      style={{ width: cellW, height: cellW * 1.45, borderRadius: 8, overflow: "hidden", backgroundColor: "#18181B" }}
+                    >
+                      {thumb ? (
+                        <Image source={{ uri: thumb }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                      ) : (
+                        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                          <TixoIcon name="play" size={20} color="#fff" />
+                        </View>
+                      )}
+                      <View style={{ position: "absolute", bottom: 4, left: 6, flexDirection: "row", alignItems: "center", gap: 3 }}>
+                        <TixoIcon name="play" size={10} color="#fff" />
+                        <Text style={{ color: "#fff", fontSize: 10, fontWeight: "700" }}>{r.views_count || 0}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <Modal visible={!!previewReelUri} transparent animationType="fade" onRequestClose={() => setPreviewReelUri(null)}>
+        <View style={{ flex: 1, backgroundColor: "#000", justifyContent: "center" }}>
+          {previewReelUri ? (
+            <Video source={{ uri: previewReelUri }} style={{ width: "100%", height: "100%" }} resizeMode="contain" repeat controls />
+          ) : null}
+          <TouchableOpacity onPress={() => setPreviewReelUri(null)} style={{ position: "absolute", top: 44, right: 16, backgroundColor: "rgba(0,0,0,0.6)", padding: 10, borderRadius: 20 }}>
+            <TixoIcon name="close" size={22} color="#fff" />
+          </TouchableOpacity>
         </View>
       </Modal>
     </View>

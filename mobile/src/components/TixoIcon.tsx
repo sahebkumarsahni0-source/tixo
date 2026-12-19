@@ -64,7 +64,9 @@ export type TixoIconName =
   | "phone-off"
   | "mail"
   | "chevron-right"
-  | "speaker";
+  | "speaker"
+  | "eye"
+  | "grid";
 
 interface Props {
   name: TixoIconName;
@@ -210,6 +212,22 @@ export const TixoIcon: React.FC<Props> = ({
           <Circle cx="5" cy="12" r="1.8" fill={color} />
           <Circle cx="12" cy="12" r="1.8" fill={color} />
           <Circle cx="19" cy="12" r="1.8" fill={color} />
+        </Svg>
+      );
+    case "eye":
+      return (
+        <Svg {...common}>
+          <Path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <Circle cx="12" cy="12" r="3" stroke={color} strokeWidth={strokeWidth} />
+        </Svg>
+      );
+    case "grid":
+      return (
+        <Svg {...common}>
+          <Rect x="3" y="3" width="7" height="7" rx="1.5" stroke={color} strokeWidth={strokeWidth} />
+          <Rect x="14" y="3" width="7" height="7" rx="1.5" stroke={color} strokeWidth={strokeWidth} />
+          <Rect x="3" y="14" width="7" height="7" rx="1.5" stroke={color} strokeWidth={strokeWidth} />
+          <Rect x="14" y="14" width="7" height="7" rx="1.5" stroke={color} strokeWidth={strokeWidth} />
         </Svg>
       );
     case "music":

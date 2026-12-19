@@ -12,6 +12,8 @@ urlpatterns = [
     path("api/v1/livestream/", include("apps.livestream.urls")),
     path("api/v1/wallet/", include("apps.wallet.urls")),
     path("api/v1/admin-api/", include("apps.admin_panel.urls")),
+    path("api/v1/stories/", include("apps.stories.urls")),
+    path("api/stories/", include("apps.stories.urls")),
 ]
 
 if settings.DEBUG:
