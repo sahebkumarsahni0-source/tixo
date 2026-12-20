@@ -49,6 +49,61 @@ def analyze_text_safety(text: str) -> tuple[float, list[str]]:
     return round(min(score, 1.0), 3), labels
 
 
+
+SCREEN_RECORD_PATTERNS = [
+    "screen_recording", "screenrecord", "screen-record", "az_recorder",
+    "mobizen", "xrecorder", "du_recorder", "vidma", "screen_cap", "record_202",
+]
+
+MOVIE_CLIP_PATTERNS = [
+    "full movie", "full_movie", "new movie", "bollywood movie", "south movie",
+    "hindi dubbed movie", "hdrip", "webrip", "camrip", "bluray", "full episode",
+    "movie scene", "official trailer", "theatre print", "netflix rip",
+]
+
+
+def analyze_content_quality(raw_path: str, caption: str, duration_seconds: float) -> tuple[float, list[str]]:
+    """
+    Fast, Render-Free-safe (low RAM) quality checks to keep TIXO original-creator only:
+    - Allows 1-2 lines of normal caption/text
+    - Flags/rejects screen recordings, movie/film clips, heavy text spam, and junk tiny uploads
+    """
+    score = 0.05
+    labels = []
+    lower_cap = (caption or "").lower()
+    lower_name = Path(raw_path).name.lower() if raw_path else ""
+
+    # 1. Screen recording detection (filename + caption heuristics)
+    if any(pat in lower_name or pat in lower_cap for pat in SCREEN_RECORD_PATTERNS):
+        score = max(score, 0.90)
+        labels.append("screen_recording")
+
+    # 2. Movie / full film / copyrighted clip detection
+    if duration_seconds and duration_seconds > 180:
+        score = max(score, 0.88)
+        labels.append("long_movie_clip")
+    if any(pat in lower_cap or pat in lower_name for pat in MOVIE_CLIP_PATTERNS):
+        score = max(score, 0.90)
+        labels.append("movie_reupload")
+
+    # 3. Heavy text / spammy multi-line wall (1-2 lines OK)
+    lines = [ln.strip() for ln in (caption or "").splitlines() if ln.strip()]
+    if len(lines) > 4 or len(caption or "") > 360:
+        score = max(score, 0.86)
+        labels.append("excessive_text_spam")
+
+    # 4. Tiny/corrupt junk upload check
+    if raw_path and Path(raw_path).exists():
+        try:
+            if Path(raw_path).stat().st_size < 15 * 1024:
+                score = max(score, 0.88)
+                labels.append("low_quality_junk")
+        except Exception:
+            pass
+
+    return round(score, 3), labels
+
+
 def analyze_visual_frames(frame_paths: list[str]) -> tuple[float, list[dict], list[str]]:
     """
     Analyzes extracted video keyframes for nudity/skin-exposure heuristics & graphic violence.
@@ -109,10 +164,11 @@ def run_video_moderation_pipeline(video) -> ModerationResult:
     text_score, text_labels = analyze_text_safety(f"{video.caption} {hashtags_text}")
     visual_score, frame_findings, visual_labels = analyze_visual_frames(assets["frame_paths"])
     audio_score, transcript, audio_labels = analyze_audio_safety(assets["audio_path"], video.caption)
+    quality_score, quality_labels = analyze_content_quality(raw_path, f"{video.caption} {hashtags_text}", video.duration_seconds)
 
-    # Weighted max + blend so any severe violation triggers high risk
-    overall_score = round(max(text_score, visual_score, audio_score, (0.4 * visual_score + 0.35 * audio_score + 0.25 * text_score)), 3)
-    all_labels = sorted(set(text_labels + visual_labels + audio_labels))
+    # Weighted max + blend so any severe violation or junk/reupload triggers auto-reject
+    overall_score = round(max(text_score, visual_score, audio_score, quality_score, (0.4 * visual_score + 0.35 * audio_score + 0.25 * text_score)), 3)
+    all_labels = sorted(set(text_labels + visual_labels + audio_labels + quality_labels))
 
     auto_reject_thresh = getattr(settings, "AI_AUTO_REJECT_THRESHOLD", 0.85)
     human_review_thresh = getattr(settings, "AI_HUMAN_REVIEW_THRESHOLD", 0.45)
