@@ -112,6 +112,7 @@ class VideoFeedView(generics.ListAPIView):
 
     def get_queryset(self):
         tab = self.request.query_params.get("tab", "foryou")
+        post_type = self.request.query_params.get("post_type", "").strip().lower()
         qs = Video.objects.filter(
             moderation_status="approved",
             visibility="public",
@@ -122,6 +123,8 @@ class VideoFeedView(generics.ListAPIView):
             following_ids = Follow.objects.filter(follower=self.request.user).values_list("following_id", flat=True)
             qs = qs.filter(creator_id__in=following_ids)
 
+        if post_type in ("post", "reel"):
+            qs = qs.filter(post_type=post_type)
         return qs.order_by("-created_at", "-creator__is_verified_blue_tick", "-likes_count")
 
 
@@ -187,6 +190,8 @@ class VideoUploadView(APIView):
             raw_file=data.get("video_file"),
             video_url=data.get("video_url", ""),
             thumbnail_url=data.get("thumbnail_url", ""),
+            post_type=data.get("post_type", "reel"),
+            media_type=data.get("media_type", "video"),
             duration_seconds=data.get("duration_seconds", 15.0),
             filter_name=data.get("filter_name", "normal"),
             location=data.get("location", ""),

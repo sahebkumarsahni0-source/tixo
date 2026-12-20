@@ -68,6 +68,10 @@ class Video(models.Model):
     location = models.CharField(max_length=120, blank=True)
     tagged_usernames = models.JSONField(default=list, blank=True)
     mute_original_audio = models.BooleanField(default=False)
+    POST_TYPE_CHOICES = [("reel", "Reel"), ("post", "Post")]
+    MEDIA_TYPE_CHOICES = [("video", "Video"), ("photo", "Photo")]
+    post_type = models.CharField(max_length=12, choices=POST_TYPE_CHOICES, default="reel", db_index=True)
+    media_type = models.CharField(max_length=12, choices=MEDIA_TYPE_CHOICES, default="video")
     visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default="public")
 
     moderation_status = models.CharField(

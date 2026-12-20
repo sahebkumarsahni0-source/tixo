@@ -60,6 +60,8 @@ class VideoSerializer(serializers.ModelSerializer):
             "location",
             "tagged_usernames",
             "mute_original_audio",
+            "post_type",
+            "media_type",
             "visibility",
             "moderation_status",
             "risk_score",
@@ -125,6 +127,8 @@ class VideoUploadSerializer(serializers.Serializer):
     hashtags = serializers.ListField(child=serializers.CharField(max_length=64), required=False, default=list)
     music_id = serializers.UUIDField(required=False, allow_null=True)
     external_music = serializers.DictField(required=False, allow_null=True)
+    post_type = serializers.ChoiceField(choices=["reel", "post"], required=False, default="reel")
+    media_type = serializers.ChoiceField(choices=["video", "photo"], required=False, default="video")
     visibility = serializers.ChoiceField(choices=["public", "followers", "private"], default="public")
     allow_comments = serializers.BooleanField(default=True)
 
@@ -140,7 +144,10 @@ class VideoUploadSerializer(serializers.Serializer):
         return f
 
     def validate(self, attrs):
-        if not attrs.get("video_file") and not attrs.get("video_url"):
+        if attrs.get("media_type") == "photo":
+            if not attrs.get("thumbnail_url") and not attrs.get("video_url"):
+                raise serializers.ValidationError("Image URL is required for photo posts.")
+        elif not attrs.get("video_file") and not attrs.get("video_url"):
             raise serializers.ValidationError("Either video_url or video_file is required.")
         return attrs
 
